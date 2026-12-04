@@ -581,6 +581,76 @@ def test_lazy_metadata_round_trip(two_group_atlas):
 
 
 # ---------------------------------------------------------------------------
+# Tests: request-order alignment (regression for take_row_ids ordering)
+# ---------------------------------------------------------------------------
+
+# Unsorted, not its own inverse as a permutation, crosses both zarr groups
+# (rows 0-19 and 20-34), and repeats index 3. A sorted or self-inverse order
+# would hide a reorder bug by coincidence.
+UNSORTED_INDICES = [21, 3, 34, 0, 17, 3, 28]
+
+
+def test_take_row_ids_returns_request_order():
+    """lancedb's take_row_ids returns one row per requested id, in request order.
+
+    The dataloader relies on this (lancedb >= 0.42); older releases returned
+    rows sorted by ``_rowid`` with duplicates dropped.
+    """
+    import tempfile
+
+    import lancedb
+    import pyarrow as pa
+
+    with tempfile.TemporaryDirectory() as path:
+        table = lancedb.connect(path).create_table("t", pa.table({"value": np.arange(5)}))
+        # Extra fragments, so the request spans fragment boundaries.
+        table.add(pa.table({"value": np.arange(5, 10)}))
+        table.add(pa.table({"value": np.arange(10, 15)}))
+        all_row_ids = table.search().with_row_id(True).to_polars()
+        rowid_by_value = dict(
+            zip(all_row_ids["value"].to_list(), all_row_ids["_rowid"].to_list(), strict=True)
+        )
+
+        values = [12, 2, 9, 5, 0, 2, 14]
+        requested = [rowid_by_value[v] for v in values]
+        taken = table.take_row_ids(requested).with_row_id().to_polars()
+
+    assert taken["_rowid"].to_list() == requested
+    assert taken["value"].to_list() == values
+
+
+def test_unimodal_dataset_unsorted_indices_align(two_group_atlas):
+    """Unsorted / repeated indices return each row at its requested position.
+
+    Metadata and array data must both match a single-row fetch of the same
+    index, and agree with each other via ``to_anndata``.
+    """
+    q = two_group_atlas.query().feature_spaces("gene_expression")
+    ds = q.to_unimodal_dataset("gene_expression", metadata_columns=["uid", "tissue"])
+
+    batch = ds.__getitems__(UNSORTED_INDICES)
+    singles = [ds.__getitems__([i]) for i in UNSORTED_INDICES]
+
+    assert batch.metadata["uid"].to_list() == [s.metadata["uid"][0] for s in singles]
+    assert batch.metadata["tissue"].to_list() == [s.metadata["tissue"][0] for s in singles]
+    assert batch.metadata["uid"][1] == batch.metadata["uid"][5]  # repeated index 3
+
+    dense = _sparse_batch_to_dense(batch, ds.n_features)
+    for j, single in enumerate(singles):
+        np.testing.assert_array_equal(dense[j], _sparse_batch_to_dense(single, ds.n_features)[0])
+
+    adata = q.to_anndata()
+    ref_dense = adata.X.toarray()
+    ref_uids = list(adata.obs.index)
+    for j, uid in enumerate(batch.metadata["uid"].to_list()):
+        np.testing.assert_allclose(
+            dense[j, : ref_dense.shape[1]],
+            ref_dense[ref_uids.index(uid)],
+            err_msg=f"array row {j} does not belong to metadata uid={uid}",
+        )
+
+
+# ---------------------------------------------------------------------------
 # Tests: DataLoader integration
 # ---------------------------------------------------------------------------
 
