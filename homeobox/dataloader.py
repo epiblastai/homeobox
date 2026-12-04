@@ -121,27 +121,6 @@ def _select_obs_metadata(obs_pl: pl.DataFrame) -> pl.DataFrame | None:
     return obs_pl.select(cols) if cols else None
 
 
-def _reorder_take_result(result: pl.DataFrame, batch_row_ids: np.ndarray) -> pl.DataFrame:
-    """Reorder ``take_row_ids`` result to match the input order of *batch_row_ids*.
-
-    ``take_row_ids`` returns rows sorted by ``_rowid``.  This function
-    computes the inverse permutation so the output aligns with the
-    caller's requested order.
-    """
-    returned_ids = result["_rowid"].to_numpy().astype(np.uint64)
-    # Build mapping: for each returned_id, find its position in batch_row_ids.
-    # Both are uint64; we sort batch_row_ids and use searchsorted.
-    sort_perm = np.argsort(batch_row_ids)
-    inv_perm = np.empty_like(sort_perm)
-    inv_perm[sort_perm] = np.arange(len(sort_perm))
-    # returned_ids are already sorted by _rowid; sort batch_row_ids to match
-    sorted_batch_ids = batch_row_ids[sort_perm]
-    # Map each returned_id to its position in the original batch_row_ids order
-    positions = np.searchsorted(sorted_batch_ids, returned_ids)
-    reorder = inv_perm[positions]
-    return result[reorder.tolist()]
-
-
 class _AsyncDataset:
     """Mixin providing shared async event loop lifecycle for dataset classes."""
 
@@ -448,17 +427,15 @@ class UnimodalHoxDataset(_AsyncDataset):
     def _fetch_metadata_sync(self, batch_row_ids: np.ndarray) -> pl.DataFrame:
         """Lance metadata fetch in input-row order.
 
-        ``take_row_ids`` returns rows sorted by ``_rowid``; we reorder via
-        :func:`_reorder_take_result` so each returned metadata row aligns
-        with the corresponding cell in the array batch.
+        ``take_row_ids`` (lancedb >= 0.42) returns one row per requested id,
+        in request order, so each metadata row aligns with the corresponding
+        cell in the array batch.
         """
-        meta_pl = (
+        return (
             self._obs_table.take_row_ids(batch_row_ids.tolist())
-            .with_row_id()
             .select(list(self._metadata_columns))
             .to_polars()
         )
-        return _reorder_take_result(meta_pl, batch_row_ids).select(self._metadata_columns)
 
     def __getitem__(self, idx: int) -> GroupBatch:
         """Fetch a single row as a batch."""
@@ -822,7 +799,7 @@ class MultimodalHoxDataset(_AsyncDataset):
             .select(select_cols)
             .to_polars()
         )
-        take_result = _reorder_take_result(take_result, batch_row_ids)
+        # take_row_ids returns rows in request order (lancedb >= 0.42).
 
         future = asyncio.run_coroutine_threadsafe(
             _take_multimodal(
