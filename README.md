@@ -212,7 +212,7 @@ Capability summary from the benchmark suite:
 
 In this table, "training-only format" means the data must be copied into a layout that exists only to feed a training loop; a dash is better. "Ragged features" means datasets with different feature sets can coexist without padding to a union or intersecting to common features.
 
-On a 1M-cell × 20k-gene synthetic atlas, the homeobox iterable dataloader sustains **~70k cells/sec on local NVMe** and **~40k cells/sec streaming from S3** at a single worker — saturating local disk and running roughly an order of magnitude faster than the next remote-capable system in the sweep.
+On a 1M-cell × 20k-gene synthetic atlas, the homeobox iterable dataloader sustains **~70k cells/sec on local NVMe** and **~20k cells/sec streaming from S3** at a single worker — saturating local disk, and remotely on par with annbatch reading through obstore while several times faster than the other remote-capable systems in the sweep.
 
 Local throughput on NVMe, cells/sec at `workers=0`:
 
@@ -232,11 +232,12 @@ Remote throughput from S3, cells/sec at `workers=0`:
 
 | System | b=64 | b=512 | b=4096 |
 |---|---:|---:|---:|
-| **Homeobox-Iter** | 40,378 | 42,344 | 41,453 |
-| SLAF | 3,611 | 4,233 | 10,320 |
-| TileDB-SOMA | 5,873 | 5,845 | 5,945 |
-| **Homeobox-Map** | 576 | 1,884 | 3,300 |
-| annbatch | 1,050 | 1,314 | 1,594 |
+| **Homeobox-Iter** | ~22,000 | ~21,000 | ~17,500 |
+| annbatch (obstore) | ~15,000 | ~16,500 | ~19,000 |
+| TileDB-SOMA | ~5,900 | ~5,800 | ~5,900 |
+| SLAF | ~3,200 | ~3,600 | ~7,000 |
+| annbatch (fsspec) | ~1,600 | ~2,000 | ~2,900 |
+| **Homeobox-Map** | ~530 | ~1,800 | ~3,500 |
 
 Perturbation-style group-aware random reads, cells/sec at `workers=0`:
 
