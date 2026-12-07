@@ -210,7 +210,7 @@ On memory: Homeobox-Map sits in the low-RSS cluster (~1–3 GB at `b=4096, worke
 
 ### Remote — same atlas served from S3
 
-Only systems whose readers speak object-store URIs appear here: Homeobox-Map, Homeobox-Iter, SLAF, annbatch, TileDB-SOMA.
+Only systems whose readers speak object-store URIs appear here: Homeobox-Map, Homeobox-Iter, SLAF, annbatch, TileDB-SOMA. annbatch is shown with its zarr shards opened through both fsspec and obstore.
 
 ![Remote throughput vs batch size (workers = 0)](assets/remote_throughput_vs_batchsize.png)
 
@@ -218,17 +218,20 @@ Throughput (cells/sec, `workers=0`):
 
 | System | b=64 | b=512 | b=4096 |
 |---|---:|---:|---:|
-| **Homeobox-Iter** | 40,378 | 42,344 | 41,453 |
-| SLAF | 3,611 | 4,233 | 10,320 |
-| TileDB-SOMA | 5,873 | 5,845 | 5,945 |
-| **Homeobox-Map** | 576 | 1,884 | 3,300 |
-| annbatch | 1,050 | 1,314 | 1,594 |
+| **Homeobox-Iter** | ~22,000 | ~21,000 | ~17,500 |
+| annbatch (obstore) | ~15,000 | ~16,500 | ~19,000 |
+| TileDB-SOMA | ~5,900 | ~5,800 | ~5,900 |
+| SLAF | ~3,200 | ~3,600 | ~7,000 |
+| annbatch (fsspec) | ~1,600 | ~2,000 | ~2,900 |
+| **Homeobox-Map** | ~530 | ~1,800 | ~3,500 |
 
-S3 latency turns the Map ↔ Iter trade-off from a 3–7× gap into a 12–70× gap. Each Map batch issues `B` obstore GETs against S3, and per-request RTT (~10–20 ms) dominates the byte transfer. Iter still does scattered reads, but at 65,536 indices per call it coalesces co-located indices into fewer GETs, overlaps many in-flight requests against the same RTT budget, and decodes ahead of the consumer in the prefetcher. The amortized fixed cost is the same as locally; remote storage just makes it an order of magnitude larger, so the gap widens correspondingly.
+The I/O backend dominates remote throughput. annbatch over obstore is ~6–9× faster than the same loader over fsspec, and lands in the same band as Homeobox-Iter: Iter leads at small batches (~22k vs ~15k cells/sec at `b=64`) and annbatch edges ahead at `b=4096` (~19k vs ~17.5k). Both read through obstore with large prefetched blocks, so once the object-store client is the same, the two loaders converge.
+
+S3 latency also widens the Map ↔ Iter trade-off from a 3–7× gap locally to a 5–40× gap. Each Map batch issues `B` obstore GETs against S3, and per-request RTT (~10–20 ms) dominates the byte transfer. Iter still does scattered reads, but at 65,536 indices per call it coalesces co-located indices into fewer GETs, overlaps many in-flight requests against the same RTT budget, and decodes ahead of the consumer in the prefetcher. The amortized fixed cost is the same as locally; remote storage just makes it an order of magnitude larger, so the gap widens correspondingly.
 
 ![Remote peak memory vs throughput](assets/remote_mem_vs_throughput.png)
 
-Memory looks similar to local: Iter trades ~15 GB peak RSS (prefetch queue) for an order-of-magnitude throughput advantage; Map sits near the bottom of the memory axis.
+Memory looks similar to local: Iter trades ~15 GB peak RSS (prefetch queue) for its throughput advantage over Map; Map sits near the bottom of the memory axis.
 
 ### Perturbation — group-aware random reads
 

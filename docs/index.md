@@ -90,7 +90,7 @@ Homeobox is intended to be the source of truth for analysis and model training, 
 
 Beyond raw numbers, the case for Homeobox is generality and integration. One library handles cell tables, sparse matrices, dense features, images, embeddings, and text — there is no separate stack for non-tabular modalities. New modalities are added by writing a feature-space spec, not by waiting for upstream support. And because storage is plain LanceDB + Zarr, Homeobox plays directly with the broader Python + Rust data ecosystem (Lance, DuckDB, Polars, zarrs).
 
-On a 1M-cell × 20k-gene synthetic atlas, the homeobox iterable dataloader sustains **~70k cells/sec on local NVMe** and **~40k cells/sec streaming from S3** at a single worker — saturating local disk and running roughly an order of magnitude faster than the next remote-capable system in the sweep.
+On a 1M-cell × 20k-gene synthetic atlas, the homeobox iterable dataloader sustains **~70k cells/sec on local NVMe** and **~20k cells/sec streaming from S3** at a single worker — saturating local disk, and remotely on par with annbatch reading through obstore while several times faster than the other remote-capable systems in the sweep.
 
 ![Remote throughput vs batch size](assets/remote_throughput_vs_batchsize.png)
 
