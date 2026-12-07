@@ -2,19 +2,22 @@ import homeobox.builtins  # noqa: F401  # register built-in specs
 import homeobox.codecs  # noqa: F401  # register bitpacking codec
 from homeobox._version import __version__
 from homeobox.atlas import RaggedAtlas, create_or_open_atlas
-from homeobox.dataloader import (
+from homeobox.batch_types import (
     DenseFeatureBatch,
     MultimodalBatch,
-    MultimodalHoxDataset,
     SparseBatch,
+    SparseSetBatch,
     SpatialTileBatch,
+)
+from homeobox.dataloader import (
+    MultimodalHoxDataset,
     UnimodalHoxDataset,
     make_loader,
 )
 from homeobox.fragments.genome_query import GenomeSortedReader, RegionResult
 from homeobox.fragments.peak_matrix import FragmentCounter, GenomicRange
 from homeobox.fragments.reconstruction import FragmentResult, IntervalReconstructor
-from homeobox.ingestion import add_anndata_batch, add_csc, add_from_anndata
+from homeobox.ingestion import add_csc, add_from_anndata
 from homeobox.multimodal import MultimodalResult
 from homeobox.pointer_types import (
     DenseZarrPointer,
@@ -24,13 +27,16 @@ from homeobox.query import AtlasQuery
 from homeobox.schema import (
     DatasetSchema,
     FeatureBaseSchema,
-    ForeignKeyField,
     HoxBaseSchema,
     OntologyAlignedField,
     PointerField,
-    PolymorphicForeignKeyField,
+    PolymorphicRegistryKeyField,
+    RegistryKeyField,
+    RegistrySpec,
     StableUIDBaseSchema,
     StableUIDField,
+    combine_markers,
+    default_registry_table_name,
 )
 
 __all__ = [
@@ -41,22 +47,25 @@ __all__ = [
     "UnimodalHoxDataset",
     "MultimodalHoxDataset",
     "SparseBatch",
+    "SparseSetBatch",
     "DenseFeatureBatch",
     "SpatialTileBatch",
     "MultimodalBatch",
     "make_loader",
     "add_from_anndata",
-    "add_anndata_batch",
     "add_csc",
     "HoxBaseSchema",
     "FeatureBaseSchema",
     "DatasetSchema",
-    "ForeignKeyField",
-    "PolymorphicForeignKeyField",
+    "RegistryKeyField",
+    "PolymorphicRegistryKeyField",
+    "RegistrySpec",
     "OntologyAlignedField",
     "PointerField",
     "StableUIDBaseSchema",
     "StableUIDField",
+    "combine_markers",
+    "default_registry_table_name",
     "SparseZarrPointer",
     "DenseZarrPointer",
     "FragmentResult",

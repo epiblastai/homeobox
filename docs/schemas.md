@@ -11,9 +11,19 @@ Three internal tables are also covered below: `DatasetSchema`, `FeatureLayout`, 
 
 ```python
 from homeobox.schema import (
-    HoxBaseSchema, FeatureBaseSchema, PointerField, StableUIDField, ForeignKeyField,
-    PolymorphicForeignKeyField, OntologyAlignedField, CrossReferenceField,
-    DatasetSchema, FeatureLayout, AtlasVersionRecord,
+    HoxBaseSchema,
+    FeatureBaseSchema,
+    PointerField,
+    StableUIDField,
+    RegistryKeyField,
+    PolymorphicRegistryKeyField,
+    OntologyAlignedField,
+    CrossReferenceField,
+    SummaryField,
+    combine_markers,
+    DatasetSchema,
+    FeatureLayout,
+    AtlasVersionRecord,
 )
 ```
 
@@ -125,27 +135,27 @@ This is why `obs_schemas` is optional on `checkout()`: read paths can recover th
 
 ### Informational field markers
 
-The markers below annotate ordinary schema columns to describe how their values relate to other tables, ontologies, or external databases. They make schema definitions more self-documenting and let tooling (code parsers, agents, visualizers, validators) reason about relationships. None of them currently have any runtime effect: they are not written to Arrow metadata and homeobox does not enforce them as database constraints. Future versions may use this metadata to validate or enforce relationships.
+The markers below annotate ordinary schema columns to describe how their values relate to other tables, ontologies, external databases, or aggregations over another schema. They make schema definitions more self-documenting and let tooling (code parsers, agents, visualizers, validators) reason about relationships. None of them currently have any runtime effect: they are not written to Arrow metadata and homeobox does not enforce them as database constraints. Future versions may use this metadata to validate or enforce relationships.
 
-#### `ForeignKeyField`
+#### `RegistryKeyField`
 
-Use `ForeignKeyField.declare(...)` to mark a normal schema column as referring to another schema field:
+Use `RegistryKeyField.declare(...)` to mark a normal schema column as referring to another schema field:
 
 ```python
-publication_uid: str | None = ForeignKeyField.declare(target_schema=PublicationSchema)
-target_chromosome: str | None = ForeignKeyField.declare(
+publication_uid: str | None = RegistryKeyField.declare(target_schema=PublicationSchema)
+target_chromosome: str | None = RegistryKeyField.declare(
     target_schema=ReferenceSequenceSchema,
     target_field="genbank_accession",
     default=None,
 )
 ```
 
-#### `PolymorphicForeignKeyField`
+#### `PolymorphicRegistryKeyField`
 
-Like `ForeignKeyField`, but the target schema is selected by a parallel discriminator column rather than fixed at declaration time:
+Like `RegistryKeyField`, but the target schema is selected by a parallel discriminator column rather than fixed at declaration time:
 
 ```python
-perturbation_uids: list[str] | None = PolymorphicForeignKeyField.declare(
+perturbation_uids: list[str] | None = PolymorphicRegistryKeyField.declare(
     type_field="perturbation_types",
     variants={
         "small_molecule": SmallMoleculeSchema,
@@ -156,7 +166,7 @@ perturbation_uids: list[str] | None = PolymorphicForeignKeyField.declare(
 perturbation_types: list[str] | None
 ```
 
-Use this when the same value column can refer to different tables depending on another field; use `ForeignKeyField` when the target is always one schema.
+Use this when the same value column can refer to different tables depending on another field; use `RegistryKeyField` when the target is always one schema.
 
 #### `OntologyAlignedField`
 
@@ -177,13 +187,49 @@ pubchem_cid: str | None = CrossReferenceField.declare(database_name="pubchem")
 
 This is the database analogue of `OntologyAlignedField`: use `OntologyAlignedField` when the column aligns to an ontology and `CrossReferenceField` when it references an external database record.
 
+#### `SummaryField`
+
+Use `SummaryField.declare(...)` to mark a normal schema column as derived by aggregating a column on another schema:
+
+```python
+n_rows: int = SummaryField.declare(
+    target_schema=ObsSchema,
+    target_field="uid",
+    op="count",
+    default=0,
+)
+organism: list[str] | None = SummaryField.declare(
+    target_schema=ObsSchema,
+    target_field="organism",
+    op="unique",
+    default=None,
+)
+```
+
+`op` must be one of `count`, `nunique`, or `unique`. A common pattern is to declare summary fields on a `DatasetSchema` subclass that aggregate over the atlas's obs table — for example, row count via `op="count"` and high-level metadata such as distinct organisms or tissues via `op="unique"`. The schema parser surfaces these as `summary` relationships between the declaring table and the target schema.
+
+#### Combining markers with `combine_markers`
+
+A single column often plays more than one role at once: a PubChem CID, for instance, is both the value that drives stable-UID generation **and** a cross-reference into an external database. Each marker factory writes its metadata under a distinct top-level key in the field's `json_schema_extra` (`stable_uid`, `cross_reference`, `registry_key`, `summary`, …), so the markers are orthogonal and can be merged onto one field with `combine_markers(...)`:
+
+```python
+pubchem_cid: int | None = combine_markers(
+    StableUIDField.declare(),
+    CrossReferenceField.declare(database_name="pubchem"),
+    default=None,
+)
+```
+
 ### Multimodal example
 
 ```python
 from homeobox.pointer_types import (
-    SparseZarrPointer, DenseZarrPointer, DiscreteSpatialPointer,
+    SparseZarrPointer,
+    DenseZarrPointer,
+    DiscreteSpatialPointer,
 )
 from homeobox.schema import HoxBaseSchema, PointerField
+
 
 # Assume GeneFeature, ChromatinPeak, and ProteinFeature are FeatureBaseSchema subclasses.
 class MultimodalObs(HoxBaseSchema):
@@ -199,9 +245,7 @@ class MultimodalObs(HoxBaseSchema):
         feature_space="protein_abundance",
         feature_registry_schema=ProteinFeature,
     )
-    image_tile: DiscreteSpatialPointer | None = PointerField.declare(
-        feature_space="image_tiles"
-    )
+    image_tile: DiscreteSpatialPointer | None = PointerField.declare(feature_space="image_tiles")
 
     # Arbitrary obs metadata — any LanceDB-compatible types
     cell_type: str | None = None
@@ -231,7 +275,7 @@ For a unimodal atlas, a single pointer field is sufficient. The `| None` is stil
 
 ## `FeatureBaseSchema`
 
-`FeatureBaseSchema` is the base class for feature registry tables. Each feature space with a stable feature axis (genes, proteins, peaks, image-feature channels, …) maintains its own registry whose schema subclasses this class.
+`FeatureBaseSchema` is the base class for feature registry tables. Each feature space with a stable feature axis (genes, proteins, peaks, image-feature channels, …) has a registry whose schema subclasses this class. The registry's LanceDB table is named after the schema class (`GeneFeature` → `gene_feature_registry`), so feature spaces declaring the same schema share one registry — see [Feature registries](feature_registries.md#sharing-a-registry-across-feature-spaces).
 
 `FeatureBaseSchema` itself inherits from `StableUIDBaseSchema`, which contributes the `uid` field and the `StableUIDField.declare(...)` machinery used to derive deterministic `uid` values from a canonical identifier (Ensembl gene ID, UniProt accession, …). See [Feature registries](feature_registries.md) for the design rationale, the dedup semantics, and the bulk `compute_stable_uids` path.
 
@@ -249,10 +293,11 @@ Add modality-specific fields as ordinary pydantic fields. Mark the field that dr
 ```python
 from homeobox.schema import FeatureBaseSchema, StableUIDField
 
+
 class GeneFeature(FeatureBaseSchema):
     gene_symbol: str | None = None
     ensembl_id: str | None = StableUIDField.declare(default=None)
-    feature_biotype: str | None = None     # e.g. "protein_coding", "lncRNA"
+    feature_biotype: str | None = None  # e.g. "protein_coding", "lncRNA"
     feature_length: int | None = None
 ```
 
@@ -265,8 +310,8 @@ class ProteinFeature(FeatureBaseSchema):
 
 ```python
 class ChromatinPeak(FeatureBaseSchema):
-    coord: str | None = StableUIDField.declare(default=None)   # e.g. "chr1:100000-100500"
-    peak_type: str | None = None                               # e.g. "promoter", "enhancer"
+    coord: str | None = StableUIDField.declare(default=None)  # e.g. "chr1:100000-100500"
+    peak_type: str | None = None  # e.g. "promoter", "enhancer"
 ```
 
 At most one field per schema may be declared as a `StableUIDField`; declaring two is a class-definition-time error. The `StableUIDField` itself is stamped onto the Arrow schema with metadata key `homeobox.stable_uid = "true"`, so the choice survives to disk alongside the pointer-field metadata above.
@@ -328,7 +373,7 @@ The `_feature_layouts` table supports two query directions efficiently via an FT
 | `obs_table_versions` | `str` | JSON object mapping obs-table name to its Lance version integer, e.g. `'{"cells": 4, "donors": 2}'`. Encodes one entry per obs table declared on the atlas. |
 | `dataset_table_name` | `str` | Name of the datasets Lance table. |
 | `dataset_table_version` | `int` | Lance internal version of the datasets table. |
-| `registry_table_names` | `str` | JSON object mapping feature space name to registry table name, e.g. `'{"gene_expression": "gene_expression_registry"}'`. |
+| `registry_table_names` | `str` | JSON object mapping feature space name to registry table name, e.g. `'{"gene_expression": "gene_feature_registry"}'`. Several feature spaces may name the same table when they share a registry. |
 | `registry_table_versions` | `str` | JSON object mapping feature space name to its Lance version integer. |
 | `feature_layouts_table_version` | `int` | Lance internal version of the `_feature_layouts` table. |
 | `total_rows` | `int` | Total row count across all obs tables at snapshot time. Written for quick inspection without opening any obs table. |

@@ -10,7 +10,7 @@ The atlas ships three pointer types:
 | `DenseZarrPointer` | `zarr_group`, `position` | `read_ranges` or `read_boxes` | Dense per-cell vectors (protein abundance, embeddings) |
 | `DiscreteSpatialPointer` | `zarr_group`, `min_corner`, `max_corner` | `read_boxes` | N-D crops out of a larger zarr volume (image tiles, masks) |
 
-A `FeatureSpaceSpec` pairs one pointer type with one [reconstructor](reconstructors.md) and one [zarr group spec](group_specs.py). The pointer type is the bridge between the per-row addressing stored in the obs table and the batched read primitive offered by `BatchArray`.
+A `FeatureSpaceSpec` pairs one pointer type with one [reconstructor](reconstructors.md) and one [zarr group spec](array_storage.md#the-spec-hierarchy). The pointer type is the bridge between the per-row addressing stored in the obs table and the batched read primitive offered by `BatchArray`.
 
 ---
 
@@ -82,7 +82,7 @@ The reconstruction path (`reconstruction_functional.py`) is uniform across point
 
 ```python
 obs_pl = pointer_type.prepare_obs(obs_pl, column_name)  # adds _zg, _start/_end, etc.
-groups = obs_pl.group_by("_zg")                          # one entry per zarr group
+groups = obs_pl.group_by("_zg")  # one entry per zarr group
 
 for zg, group_rows in groups:
     readers = [plan.group_readers[zg].get_array_reader(p) for p in array_paths]
@@ -117,4 +117,4 @@ When defining a new `FeatureSpaceSpec`, the pointer type is determined by how th
 - The data is one dense vector per cell, indexed by axis-0 → `DenseZarrPointer`.
 - Each obs row references a region (tile, crop, sub-volume) of a larger zarr array → `DiscreteSpatialPointer`.
 
-The pointer type also constrains how ingestion writes the data. `add_anndata_batch`, for example, only supports `SparseZarrPointer` for the matrix layer; dense and spatial pointers go through other ingestion entrypoints (see [Building an Atlas](atlas.md)). At ingestion time the writer is responsible for filling in the pointer struct on each obs row — the `start` / `end` / `position` / `min_corner` / `max_corner` values that the reconstruction loop will later batch up.
+The pointer type also constrains how ingestion writes the data. At ingestion time the writer is responsible for filling in the pointer struct on each obs row — the `start` / `end` / `position` / `min_corner` / `max_corner` values that the reconstruction loop will later batch up.

@@ -156,7 +156,6 @@ def _make_crop_atlas(
         ds = DatasetSchema(
             zarr_group=group_uid,
             feature_space="image_crops",
-            n_rows=n_cells,
         )
         ds_arrow = pa.Table.from_pylist([ds.model_dump()], schema=DatasetSchema.to_arrow_schema())
         atlas._dataset_table.add(ds_arrow)
@@ -398,7 +397,6 @@ def multimodal_crops_and_genes_atlas(tmp_path):
         dataset_record=DatasetSchema(
             zarr_group="ds_genes/gene_expression",
             feature_space="gene_expression",
-            n_rows=2,
         ),
     )
 
@@ -407,7 +405,7 @@ def multimodal_crops_and_genes_atlas(tmp_path):
     crop_group = atlas._root.create_group(crop_group_uid)
     _write_image_zarr(crop_group, image)
     crop_ds_uid = make_uid()
-    crop_ds = DatasetSchema(zarr_group=crop_group_uid, feature_space="image_crops", n_rows=2)
+    crop_ds = DatasetSchema(zarr_group=crop_group_uid, feature_space="image_crops")
     atlas._dataset_table.add(
         pa.Table.from_pylist([crop_ds.model_dump()], schema=DatasetSchema.to_arrow_schema())
     )
@@ -509,6 +507,54 @@ def test_multimodal_dataset_pickle_round_trip_after_initialization(
     assert int(batch.present["image_crops"].sum()) == 2
     assert isinstance(batch.modalities["gene_expression"], SparseBatch)
     assert isinstance(batch.modalities["image_crops"], SpatialTileBatch)
+
+
+def test_multimodal_dataset_unsorted_indices_align(multimodal_crops_and_genes_atlas):
+    """Unsorted / repeated indices keep metadata, presence and data in request order.
+
+    Rows 0-1 are gene-only (cell_type A, B); rows 2-3 are crop-only (C, D).
+    ``[2, 0, 3, 1]`` is not its own inverse as a permutation, and index 0
+    repeats.
+    """
+    atlas, image, crop_only_boxes = multimodal_crops_and_genes_atlas
+    ds = atlas.query().to_multimodal_dataset(
+        ["image_crops", "gene_expression"],
+        metadata_columns=["cell_type"],
+    )
+    indices = [2, 0, 3, 1, 0]
+    batch = ds.__getitems__(indices)
+
+    assert batch.n_rows == len(indices)
+    assert batch.metadata["cell_type"].to_list() == ["C", "A", "D", "B", "A"]
+    np.testing.assert_array_equal(
+        batch.present["gene_expression"], [False, True, False, True, True]
+    )
+    np.testing.assert_array_equal(batch.present["image_crops"], [True, False, True, False, False])
+
+    # Crop sub-batch rows are in request order: row 2 then row 3.
+    expected_crops = [image[y0:y1, x0:x1] for (y0, x0, y1, x1) in crop_only_boxes]
+    got_crops = batch.modalities["image_crops"].layers["raw"]
+    assert len(got_crops) == 2
+    for got, expected in zip(got_crops, expected_crops, strict=True):
+        np.testing.assert_array_equal(got, expected)
+
+    # Gene sub-batch rows are in request order: rows 0, 1, 0.
+    def gene_rows(b: MultimodalBatch) -> list[dict[int, int]]:
+        genes = b.modalities["gene_expression"]
+        return [
+            dict(
+                zip(
+                    genes.indices[s:e].tolist(),
+                    genes.layers["counts"][s:e].tolist(),
+                    strict=True,
+                )
+            )
+            for s, e in zip(genes.offsets[:-1], genes.offsets[1:], strict=True)
+        ]
+
+    row0, row1 = gene_rows(ds.__getitems__([0, 1]))
+    assert row0 != row1
+    assert gene_rows(batch) == [row0, row1, row0]
 
 
 # ---------------------------------------------------------------------------

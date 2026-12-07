@@ -9,7 +9,7 @@ import pytest
 import zarr
 
 from homeobox.atlas import RaggedAtlas
-from homeobox.dataloader import SpatialTileBatch
+from homeobox.batch_types import SpatialTileBatch
 from homeobox.pointer_types import DenseZarrPointer
 from homeobox.schema import (
     DatasetSchema,
@@ -92,7 +92,6 @@ def _make_tile_atlas(
         ds = DatasetSchema(
             zarr_group=group_uid,
             feature_space="image_tiles",
-            n_rows=n_cells,
         )
         ds_arrow = pa.Table.from_pylist([ds.model_dump()], schema=DatasetSchema.to_arrow_schema())
         atlas._dataset_table.add(ds_arrow)

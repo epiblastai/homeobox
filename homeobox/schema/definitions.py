@@ -1,5 +1,6 @@
 import dataclasses
 import datetime
+import re
 import uuid
 from types import UnionType
 from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
@@ -14,7 +15,6 @@ from pydantic import Field, model_validator
 from homeobox.group_specs import get_spec, registered_feature_spaces
 from homeobox.pointer_types import (
     ZARR_POINTER_TYPES,
-    ZarrPointer,
 )
 
 # Arrow field metadata key used to persist the feature_space for each pointer column.
@@ -115,7 +115,7 @@ class StableUIDField:
 
 
 @dataclasses.dataclass(frozen=True)
-class ForeignKeyField:
+class RegistryKeyField:
     """Runtime metadata for a schema field that references another schema field.
 
     This marker is informational only. It is not written to Arrow metadata and
@@ -140,12 +140,12 @@ class ForeignKeyField:
         else:
             target_schema_name = target_schema.__name__
         if not target_schema_name:
-            raise TypeError("ForeignKeyField.declare requires a non-empty target_schema")
+            raise TypeError("RegistryKeyField.declare requires a non-empty target_schema")
         if not isinstance(target_field, str) or not target_field:
-            raise TypeError("ForeignKeyField.declare requires a non-empty target_field string")
+            raise TypeError("RegistryKeyField.declare requires a non-empty target_field string")
 
         extra = dict(kwargs.pop("json_schema_extra", {}) or {})
-        extra["foreign_key"] = {
+        extra["registry_key"] = {
             "target_schema": target_schema_name,
             "target_field": target_field,
         }
@@ -153,7 +153,7 @@ class ForeignKeyField:
 
 
 @dataclasses.dataclass(frozen=True)
-class PolymorphicForeignKeyField:
+class PolymorphicRegistryKeyField:
     """Runtime metadata for a value field whose target schema depends on another field.
 
     The value field (marked with :meth:`declare`) holds foreign-key values. The
@@ -178,20 +178,22 @@ class PolymorphicForeignKeyField:
         """Factory used in schema class bodies to mark a polymorphic foreign-key field."""
         if not isinstance(type_field, str) or not type_field:
             raise TypeError(
-                "PolymorphicForeignKeyField.declare requires a non-empty type_field string"
+                "PolymorphicRegistryKeyField.declare requires a non-empty type_field string"
             )
         if not isinstance(target_field, str) or not target_field:
             raise TypeError(
-                "PolymorphicForeignKeyField.declare requires a non-empty target_field string"
+                "PolymorphicRegistryKeyField.declare requires a non-empty target_field string"
             )
         if not variants:
-            raise TypeError("PolymorphicForeignKeyField.declare requires a non-empty variants dict")
+            raise TypeError(
+                "PolymorphicRegistryKeyField.declare requires a non-empty variants dict"
+            )
 
         variant_names: dict[str, str] = {}
         for key, target_schema in variants.items():
             if not isinstance(key, str) or not key:
                 raise TypeError(
-                    "PolymorphicForeignKeyField.declare variants keys must be non-empty strings"
+                    "PolymorphicRegistryKeyField.declare variants keys must be non-empty strings"
                 )
             if isinstance(target_schema, str):
                 target_schema_name = target_schema
@@ -199,13 +201,13 @@ class PolymorphicForeignKeyField:
                 target_schema_name = target_schema.__name__
             if not target_schema_name:
                 raise TypeError(
-                    "PolymorphicForeignKeyField.declare requires a non-empty target schema "
+                    "PolymorphicRegistryKeyField.declare requires a non-empty target schema "
                     f"for variant {key!r}"
                 )
             variant_names[key] = target_schema_name
 
         extra = dict(kwargs.pop("json_schema_extra", {}) or {})
-        extra["polymorphic_foreign_key"] = {
+        extra["polymorphic_registry_key"] = {
             "type_field": type_field,
             "target_field": target_field,
             "variants": variant_names,
@@ -269,6 +271,103 @@ class CrossReferenceField:
         extra = dict(kwargs.pop("json_schema_extra", {}) or {})
         extra["cross_reference"] = {"database_name": database_name}
         return Field(default=default, json_schema_extra=extra, **kwargs)
+
+
+@dataclasses.dataclass(frozen=True)
+class SummaryField:
+    """Runtime metadata for a schema field derived by aggregating a target column.
+
+    Declares that the marked field should be populated from ``target_field`` on
+    ``target_schema`` using aggregation ``op`` (``count``, ``nunique``, or
+    ``unique``). This marker is informational only. It is not written to Arrow
+    metadata and does not add validation or automatic computation by itself.
+    """
+
+    field_name: str
+    target_schema: str
+    target_field: str
+    op: str
+
+    @staticmethod
+    def declare(
+        *,
+        target_schema: type | str,
+        target_field: str,
+        op: str,
+        default: Any = ...,
+        **kwargs: Any,
+    ) -> Any:
+        """Factory used in schema class bodies to mark a summary field."""
+        allowed_ops = {"count", "nunique", "unique"}
+        if isinstance(target_schema, str):
+            target_schema_name = target_schema
+        else:
+            target_schema_name = target_schema.__name__
+        if not target_schema_name:
+            raise TypeError("SummaryField.declare requires a non-empty target_schema")
+        if not isinstance(target_field, str) or not target_field:
+            raise TypeError("SummaryField.declare requires a non-empty target_field string")
+        if not isinstance(op, str) or op not in allowed_ops:
+            raise TypeError(
+                f"SummaryField.declare requires op to be one of {sorted(allowed_ops)!r}; got {op!r}"
+            )
+
+        extra = dict(kwargs.pop("json_schema_extra", {}) or {})
+        extra["summary"] = {
+            "target_schema": target_schema_name,
+            "target_field": target_field,
+            "op": op,
+        }
+        return Field(default=default, json_schema_extra=extra, **kwargs)
+
+
+def combine_markers(*markers: Any, default: Any = ...) -> Any:
+    """Attach several informational field markers to a single schema field.
+
+    Each marker factory (``StableUIDField.declare``, ``CrossReferenceField.declare``,
+    ``RegistryKeyField.declare``, …) writes its metadata under a distinct top-level
+    key in the field's ``json_schema_extra``. Because those keys are orthogonal, the
+    markers can be merged into one field without conflict:
+
+    ```python
+    pubchem_cid: int | None = combine_markers(
+        StableUIDField.declare(),
+        CrossReferenceField.declare(database_name="pubchem"),
+        default=None,
+    )
+    ```
+
+    The resulting field's ``json_schema_extra`` is the union of every marker's
+    metadata, so readers that look up a single key (e.g. ``extra.get("stable_uid")``)
+    keep working unchanged whether the field carries one marker or several.
+
+    ``combine_markers`` owns the field's ``default``; the ``default`` passed to the
+    inner ``declare()`` calls is ignored (each marker factory supplies its own factory
+    default, which is not meaningful once combined). Two markers writing the same
+    metadata key (e.g. two ``CrossReferenceField`` markers) is a class-definition-time
+    ``TypeError``.
+    """
+    if len(markers) < 2:
+        raise TypeError("combine_markers requires at least two markers")
+
+    combined_extra: dict[str, Any] = {}
+    for marker in markers:
+        extra = getattr(marker, "json_schema_extra", None)
+        if not isinstance(extra, dict):
+            raise TypeError(
+                "combine_markers expects marker fields produced by a "
+                "<Marker>.declare(...) factory; got an object without "
+                "json_schema_extra metadata"
+            )
+        for key, value in extra.items():
+            if key in combined_extra:
+                raise TypeError(
+                    f"combine_markers: conflicting marker metadata for key {key!r}; "
+                    "two markers cannot both write the same key onto one field"
+                )
+            combined_extra[key] = value
+
+    return Field(default=default, json_schema_extra=combined_extra)
 
 
 def _read_field_json_schema_extra(cls: type, name: str) -> dict | None:
@@ -514,15 +613,31 @@ class StableUIDBaseSchema(LanceModel):
         return schema
 
 
+class RegistryBaseSchema(StableUIDBaseSchema):
+    """Base schema for registry tables referenced by foreign keys.
+
+    A registry table holds a set of unique, dedup-able entities (genes,
+    proteins, molecules, perturbations, publications, donors, …) keyed by a
+    stable ``uid``. By convention — though not enforced — the
+    ``target_schema`` of every :class:`RegistryKeyField` in a database should be
+    a :class:`RegistryBaseSchema` subclass.
+
+    This adds no behavior over :class:`StableUIDBaseSchema`; it exists to give
+    foreign-key targets an explicit, greppable type name that documents intent
+    and aids schema parsers and visualizers.
+    """
+
+
 class HoxBaseSchema(LanceModel):
     """
     Base schema for all homeobox datasets. The only requirements are a uid string
-    that allows for safe parallel-write scenarios, and at least one ZarrPointer
-    into a feature space declared via :meth:`PointerField.declare`.
+    that allows for safe parallel-write scenarios, a ``dataset_uid`` linking the
+    row to a ``DatasetSchema`` record, and at least one ZarrPointer into a
+    feature space declared via :meth:`PointerField.declare`.
     """
 
     uid: str = Field(default_factory=make_uid)
-    dataset_uid: str = ""
+    dataset_uid: str
 
     @classmethod
     def compute_auto_fields(cls, obs_df: "pd.DataFrame") -> "pd.DataFrame":
@@ -580,16 +695,6 @@ class HoxBaseSchema(LanceModel):
                 context=f"{cls.__name__}.{name}",
             )
 
-    @model_validator(mode="after")
-    def _require_at_least_one_pointer(self):
-        """Instance-time: at least one pointer must be non-None."""
-        for name in self.model_fields:
-            if isinstance(getattr(self, name), ZarrPointer):
-                return self
-        raise ValueError(
-            f"{type(self).__name__} requires at least one populated zarr pointer field"
-        )
-
     @classmethod
     def to_arrow_schema(cls) -> pa.Schema:
         """Return the Arrow schema with ``homeobox.feature_space`` metadata stamped.
@@ -615,7 +720,7 @@ class HoxBaseSchema(LanceModel):
 AUTO_FIELDS: frozenset[str] = frozenset(HoxBaseSchema.model_fields)
 
 
-class FeatureBaseSchema(StableUIDBaseSchema):
+class FeatureBaseSchema(RegistryBaseSchema):
     """
     Minimal schema for a global feature registry entry.
 
@@ -631,20 +736,95 @@ class FeatureBaseSchema(StableUIDBaseSchema):
 
     global_index: int | None = None
 
+    @model_validator(mode="after")
+    def _validate_global_index_unset(self):
+        if self.global_index is not None:
+            raise ValueError("global_index must be None when creating feature records")
+        return self
+
+
+# ``(.)([A-Z][a-z]+)`` splits before a capitalised word (``ATACPeak`` -> ``ATAC_Peak``);
+# ``([a-z0-9])([A-Z])`` splits an uppercase run from what precedes it (``rnaSeq`` -> ``rna_Seq``).
+_CAMEL_TAIL = re.compile(r"(.)([A-Z][a-z]+)")
+_CAMEL_HEAD = re.compile(r"([a-z0-9])([A-Z])")
+
+
+def _snake_case(name: str) -> str:
+    """Convert a CamelCase class name to snake_case.
+
+    ``Gene`` -> ``gene``, ``ProteinSchema`` -> ``protein_schema``,
+    ``ATACPeak`` -> ``atac_peak``, ``RNASeqFeature`` -> ``rna_seq_feature``.
+    Already-snake names pass through unchanged.
+
+    Repeated underscores are collapsed so that ``Protein_Schema`` and
+    ``ProteinSchema`` resolve to the same name rather than two distinct tables.
+    """
+    s = _CAMEL_TAIL.sub(r"\1_\2", name)
+    s = _CAMEL_HEAD.sub(r"\1_\2", s)
+    return re.sub(r"_+", "_", s).strip("_").lower()
+
+
+def default_registry_table_name(schema_cls: type[FeatureBaseSchema]) -> str:
+    """LanceDB table name a feature registry gets when none is declared.
+
+    Derived from the *schema class*, not the feature space, so two feature
+    spaces declaring the same registry schema resolve to one shared table.
+
+    An acronym followed by a single lowercase letter does not round-trip
+    (``CRISPRiPerturbation`` -> ``crisp_ri_perturbation``); declare
+    ``RegistrySpec(cls, table_name=...)`` when the derived name is wrong.
+    """
+    return f"{_snake_case(schema_cls.__name__)}_registry"
+
+
+@dataclasses.dataclass(frozen=True)
+class RegistrySpec:
+    """A feature registry declaration that names its LanceDB table explicitly.
+
+    Usable anywhere a bare ``FeatureBaseSchema`` subclass is accepted as a
+    ``registry_schemas`` value. Pass ``table_name`` to override
+    :func:`default_registry_table_name` — either to point a feature space at a
+    table another feature space already uses, or to keep a feature space off a
+    table it would otherwise share.
+
+    Feature spaces that share a registry table share one ``global_index``
+    space, and must ingest var tables with identical columns.
+    """
+
+    schema_cls: type[FeatureBaseSchema]
+    table_name: str | None = None
+
+    def __post_init__(self) -> None:
+        # Catches the swapped-argument call RegistrySpec("gene_registry"),
+        # which would otherwise silently create a table named "str_registry".
+        if not (
+            isinstance(self.schema_cls, type) and issubclass(self.schema_cls, FeatureBaseSchema)
+        ):
+            raise TypeError(
+                f"RegistrySpec.schema_cls must be a FeatureBaseSchema subclass, "
+                f"got {self.schema_cls!r}."
+            )
+        if self.table_name is not None and not self.table_name.strip():
+            raise ValueError("RegistrySpec.table_name must be a non-empty string, or None.")
+
+    def resolve_table_name(self) -> str:
+        """The LanceDB table name this registry resolves to."""
+        return self.table_name or default_registry_table_name(self.schema_cls)
+
 
 class DatasetSchema(LanceModel):
     """Metadata for a single ingested dataset.
 
-    ``zarr_group`` is the per-row primary key (unique per modality write).
-    ``dataset_uid`` is the logical dataset identifier referenced by ``HoxBaseSchema.dataset_uid``;
-    it is shared across rows that belong to the same multimodal batch (one row per
-    feature space).
+    ``zarr_group`` is the per-row primary key (unique per modality write) and
+    auto-generates a random uid when not supplied. ``dataset_uid`` is the logical
+    dataset identifier referenced by ``HoxBaseSchema.dataset_uid``; it also
+    auto-generates, but is shared across rows that belong to the same multimodal
+    batch (one row per feature space) by passing the same value to each row.
     """
 
     dataset_uid: str = Field(default_factory=make_uid)
-    zarr_group: str
+    zarr_group: str = Field(default_factory=make_uid)
     feature_space: str  # FeatureSpace value
-    n_rows: int
     layout_uid: str = ""
     created_at: str = Field(
         default_factory=lambda: datetime.datetime.now(datetime.timezone.utc).isoformat()

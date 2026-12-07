@@ -1,13 +1,13 @@
 [project]
 name = "homeobox"
-version = "0.2.6"
+version = "0.2.9"
 description = "Multimodal biomedical atlas builder"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "anndata",
     "h5py",
-    "lancedb",
+    "lancedb>=0.42.0",
     "mudata",
     "numpy",
     "obstore",
@@ -15,14 +15,14 @@ dependencies = [
     "pydantic",
     "pyarrow",
     "requests",
-    "pylance>=2.0.0",
+    "pylance>=15.0.0",
     "scipy",
     "numba",
     "zarr>=3.1.0",
 ]
 
 [tool.uv.workspace]
-members = ["homeobox_examples"]
+members = ["homeobox_examples", "packages/*"]
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
@@ -64,12 +64,15 @@ examples = [
 ]
 dev = [
     "pytest",
-    "ruff",
+    # >=0.16 formats python code blocks inside markdown; keep in sync with
+    # .pre-commit-config.yaml and the ruff pin in .github/workflows/ci.yml.
+    "ruff>=0.16.1",
     "pre-commit",
 ]
 docs = [
     "mkdocs-material>=9.5",
     "mkdocstrings[python]>=0.27",
+    "mkdocs-monorepo-plugin>=1.1",
 ]
 
 [build-system]

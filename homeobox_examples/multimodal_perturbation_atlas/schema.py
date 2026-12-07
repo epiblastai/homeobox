@@ -1,26 +1,28 @@
-import hashlib
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
     import pandas as pd
 
 from lancedb.pydantic import LanceModel
-from pydantic import Field, model_validator
+from pydantic import model_validator
 
 from homeobox.pointer_types import DenseZarrPointer, SparseZarrPointer
 from homeobox.schema import (
+    CrossReferenceField,
     DatasetSchema,
     FeatureBaseSchema,
-    ForeignKeyField,
     HoxBaseSchema,
+    OntologyAlignedField,
     PointerField,
-    PolymorphicForeignKeyField,
-    StableUIDBaseSchema,
+    PolymorphicRegistryKeyField,
+    RegistryBaseSchema,
+    RegistryKeyField,
     StableUIDField,
+    SummaryField,
     _iter_pointer_annotations,
-    make_uid,
+    combine_markers,
 )
 
 # ---------------------------------------------------------------------------
@@ -28,7 +30,7 @@ from homeobox.schema import (
 # ---------------------------------------------------------------------------
 
 
-class FeatureType(str, Enum):
+class FeatureType(StrEnum):
     """The level of resolution a genomic feature represents."""
 
     GENE = "gene"
@@ -38,7 +40,7 @@ class FeatureType(str, Enum):
     OTHER = "other"
 
 
-class GeneticPerturbationType(str, Enum):
+class GeneticPerturbationType(StrEnum):
     """The class of genetic perturbation reagent."""
 
     CRISPR_KO = "CRISPRko"
@@ -51,7 +53,7 @@ class GeneticPerturbationType(str, Enum):
     OTHER = "other"
 
 
-class SequenceRole(str, Enum):
+class SequenceRole(StrEnum):
     """The role of a sequence in a reference genome assembly."""
 
     CHROMOSOME = "chromosome"
@@ -65,7 +67,7 @@ class SequenceRole(str, Enum):
     OTHER = "other"
 
 
-class TargetContext(str, Enum):
+class TargetContext(StrEnum):
     """Where a genetic perturbation reagent lands relative to gene structure."""
 
     EXON = "exon"
@@ -78,7 +80,7 @@ class TargetContext(str, Enum):
     OTHER = "other"
 
 
-class BiologicPerturbationType(str, Enum):
+class BiologicPerturbationType(StrEnum):
     """The class of biologic perturbation agent."""
 
     CYTOKINE = "cytokine"
@@ -90,7 +92,7 @@ class BiologicPerturbationType(str, Enum):
     OTHER = "other"
 
 
-class PerturbationType(str, Enum):
+class PerturbationType(StrEnum):
     SMALL_MOLECULE = "small_molecule"
     GENETIC_PERTURBATION = "genetic_perturbation"
     BIOLOGIC_PERTURBATION = "biologic_perturbation"
@@ -117,11 +119,15 @@ def _build_perturbation_search_string(uids: list[str] | None, types: list[str] |
 # ---------------------------------------------------------------------------
 
 
-class PublicationSchema(StableUIDBaseSchema):
+class PublicationSchema(RegistryBaseSchema):
     # The doi for the paper, there is almost always one
-    doi: str
+    doi: str = CrossReferenceField.declare(database_name="DOI")
     # PubMed id for the paper, there is almost always one
-    pmid: int | None = StableUIDField.declare(default=...)
+    pmid: int | None = combine_markers(
+        StableUIDField.declare(),
+        CrossReferenceField.declare(database_name="PUBMED"),
+        default=...,
+    )
     # The title of the paper
     title: str
     # The journal that the paper was published in, if applicable
@@ -131,7 +137,7 @@ class PublicationSchema(StableUIDBaseSchema):
 
 
 class PublicationSectionSchema(LanceModel):
-    publication_uid: str = ForeignKeyField.declare(target_schema=PublicationSchema)
+    publication_uid: str = RegistryKeyField.declare(target_schema=PublicationSchema)
 
     # Section-level fields (one row per section)
     # The text content of this section
@@ -146,8 +152,8 @@ class PublicationSectionSchema(LanceModel):
 # ---------------------------------------------------------------------------
 
 
-class DatasetSchema(DatasetSchema):
-    publication_uid: str | None = ForeignKeyField.declare(target_schema=PublicationSchema)
+class AtlasDatasetSchema(DatasetSchema):
+    publication_uid: str | None = RegistryKeyField.declare(target_schema=PublicationSchema)
     # Database from which the dataset was downloaded, if applicable
     accession_database: str | None
     accession_id: str | None
@@ -156,22 +162,47 @@ class DatasetSchema(DatasetSchema):
     dataset_description: str | None
 
     # High-level metadata fields that are useful for searching and grouping datasets.
-    organism: list[str] | None  # ["human", "mouse"] for barnyard
-    tissue: list[str] | None  # ["cortex", "hippocampus"] for multi-region
-    cell_line: list[str] | None  # ["A549", "MCF7", "K562"] for village-in-a-dish
-    disease: list[str] | None  # ["ALS", "healthy"] for case-control
+    organism: list[str] | None = SummaryField.declare(
+        target_schema="CellIndex",
+        target_field="organism",
+        op="unique",
+        default=None,
+    )
+    tissue: list[str] | None = SummaryField.declare(
+        target_schema="CellIndex",
+        target_field="tissue",
+        op="unique",
+        default=None,
+    )
+    cell_line: list[str] | None = SummaryField.declare(
+        target_schema="CellIndex",
+        target_field="cell_line",
+        op="unique",
+        default=None,
+    )
+    disease: list[str] | None = SummaryField.declare(
+        target_schema="CellIndex",
+        target_field="disease",
+        op="unique",
+        default=None,
+    )
+
+    n_rows: int = SummaryField.declare(
+        target_schema="CellIndex",
+        target_field="uid",
+        op="count",
+        default=0,
+    )
 
 
-class DonorSchema(LanceModel):
-    # Primary key
-    uid: str = Field(default_factory=make_uid)
+class DonorSchema(RegistryBaseSchema):
     age_years: float | None = None
     sex: str | None = None
-    ethnicity: str | None = None
+    ethnicity: str | None = OntologyAlignedField.declare(ontology_name="HANCESTRO")
     cause_of_death: str | None = None  # for postmortem tissue
     pmi_hours: float | None = None  # postmortem interval in hours
-    clinical_diagnosis: str | None = None
-    pathological_diagnosis: str | None = None
+    clinical_diagnosis: str | None = OntologyAlignedField.declare(ontology_name="MONDO")
+    pathological_diagnosis: str | None = OntologyAlignedField.declare(ontology_name="MONDO")
 
     # Free-text notes about the donor
     description: str | None = None
@@ -185,30 +216,22 @@ class DonorSchema(LanceModel):
 class GenomicFeatureSchema(FeatureBaseSchema):
     """A single measurable genomic feature in a dataset's var space.
 
-    This schema is designed to serve as a feature registry across datasets
-    that may operate at different levels of resolution (gene, transcript,
-    isoform, etc.). Within a dataset, `feature_index` is the positional
-    index into the expression matrix. Across datasets, `ensembl_gene_id`
-    and `feature_type` enable joins and roll-ups to a shared feature space.
-
-    Multiple rows may share the same `ensembl_gene_id` when a dataset
-    contains sub-gene resolution features (e.g., isoforms). To collapse
-    back to gene-level, group by `ensembl_gene_id` and aggregate (e.g., sum).
+    Designed to serve as a feature registry across datasets that may operate
+    at different levels of resolution (gene, transcript, isoform, etc.).
+    One row per `feature_id`, which keys the stable uid.
     """
-
-    uid: str = Field(default_factory=make_uid)
 
     # The canonical gene this feature maps to, if applicable
     gene_name: str | None
-    ensembl_gene_id: str | None
+    ensembl_gene_id: str | None = CrossReferenceField.declare(database_name="ENSEMBL")
 
     # The specific feature identity.
     # For gene-level features this equals ensembl_gene_id.
     # For transcripts this would be e.g. ENST00000269305.
-    feature_id: str
+    feature_id: str = StableUIDField.declare(default=...)
 
-    # What level of resolution this feature represents
-    feature_type: str  # one of FeatureType
+    # What level of resolution this feature represents; uses the FeatureType enum
+    feature_type: FeatureType
 
     # For transcript/isoform-level features, e.g. ENST00000269305.7
     transcript_id: str | None = None
@@ -222,7 +245,7 @@ class GenomicFeatureSchema(FeatureBaseSchema):
     ensembl_version: str | None = None
 
     # The organism this feature belongs to, e.g. "human", "mouse"
-    organism: str
+    organism: str = OntologyAlignedField.declare(ontology_name="NCBITAXON")
 
     @model_validator(mode="after")
     def validate_feature_type(self) -> Self:
@@ -244,18 +267,21 @@ class ReferenceSequenceSchema(FeatureBaseSchema):
     # "chr6_GL000256v2_alt", "chrEBV"
     sequence_name: str
 
-    # The role this sequence plays in the assembly
-    sequence_role: str  # one of SequenceRole
+    # The role this sequence plays in the assembly; uses the SequenceRole enum
+    sequence_role: SequenceRole
 
-    # The organism, e.g. "human", "mouse"
-    organism: str
+    organism: str = OntologyAlignedField.declare(ontology_name="NCBITAXON")
     # The genome assembly name, e.g. "GRCh38", "GRCm39"
     assembly: str
 
     # Unambiguous accession — stable across naming conventions
     # (e.g. "CM000663.2" for chr1 in GRCh38)
-    genbank_accession: str | None = StableUIDField.declare(default=None)
-    refseq_accession: str | None = None
+    genbank_accession: str | None = combine_markers(
+        StableUIDField.declare(),
+        CrossReferenceField.declare(database_name="GENBANK"),
+        default=None,
+    )
+    refseq_accession: str | None = CrossReferenceField.declare(database_name="REFSEQ", default=None)
 
     # Whether this sequence is part of the primary assembly,
     # i.e. the set of sequences most analyses restrict to
@@ -270,13 +296,17 @@ class ReferenceSequenceSchema(FeatureBaseSchema):
 
 class ProteinSchema(FeatureBaseSchema):
     # The UniProt accession ID, e.g., "P04637"
-    uniprot_id: str | None = StableUIDField.declare(default=...)
+    uniprot_id: str | None = combine_markers(
+        StableUIDField.declare(),
+        CrossReferenceField.declare(database_name="UNIPROT"),
+        default=...,
+    )
     # The recommended protein name from UniProt, e.g., "Cellular tumor antigen p53"
     protein_name: str | None
     # The primary gene name encoding this protein, e.g., "TP53"
     gene_name: str | None
-    # The organism, e.g., "human", "mouse"
-    organism: str | None
+    # The organism
+    organism: str | None = OntologyAlignedField.declare(ontology_name="NCBITAXON")
     # The amino acid sequence
     sequence: str | None
     # Length of the amino acid sequence
@@ -297,17 +327,21 @@ class ImageFeatureSchema(FeatureBaseSchema):
 # ---------------------------------------------------------------------------
 
 
-class SmallMoleculeSchema(StableUIDBaseSchema):
+class SmallMoleculeSchema(RegistryBaseSchema):
     """Small molecule data, either perturbations or features in themselves."""
 
     # The smiles string for the molecule
     smiles: str | None
     # PubChem CID for the molecule
-    pubchem_cid: int | None = StableUIDField.declare(default=None)
+    pubchem_cid: int | None = combine_markers(
+        StableUIDField.declare(),
+        CrossReferenceField.declare(database_name="PUBCHEM"),
+        default=None,
+    )
     # Standard name for the molecule
     iupac_name: str | None
-    inchi_key: str | None
-    chembl_id: str | None
+    inchi_key: str | None = CrossReferenceField.declare(database_name="INCHI")
+    chembl_id: str | None = CrossReferenceField.declare(database_name="CHEMBL")
     # Common name for the molecule
     name: str | None
 
@@ -324,7 +358,7 @@ class SmallMoleculeSchema(StableUIDBaseSchema):
         return self
 
 
-class GeneticPerturbationSchema(StableUIDBaseSchema):
+class GeneticPerturbationSchema(RegistryBaseSchema):
     """A single genetic perturbation reagent and its genomic target.
 
     Perturbations are anchored to genomic coordinates rather than gene
@@ -339,19 +373,16 @@ class GeneticPerturbationSchema(StableUIDBaseSchema):
     relationship and should not be stored here.
     """
 
-    # Reagent type
-    perturbation_type: str  # one of GeneticPerturbationType
+    # Reagent type; uses the GeneticPerturbationType enum
+    perturbation_type: GeneticPerturbationType
 
     # The actual reagent sequence, e.g. the 20bp guide or siRNA duplex
     guide_sequence: str | None = StableUIDField.declare(default=None)
 
     # genbank_accession code for the chromosome where the guide is targeting,
     # e.g. "CM000663.2" for chr1 in GRCh38
-    target_chromosome: str | None = ForeignKeyField.declare(
-        target_schema=ReferenceSequenceSchema,
-        target_field="genbank_accession",
-        default=None,
-    )
+    target_chromosome: str | None = CrossReferenceField.declare(database_name="GENBANK")
+
     # Genomic target coordinates — where the reagent physically acts
     target_start: int | None = None
     target_end: int | None = None
@@ -361,10 +392,10 @@ class GeneticPerturbationSchema(StableUIDBaseSchema):
     # A guide near a promoter "targets" a gene by convention, but a guide
     # in an enhancer might affect multiple genes.
     intended_gene_name: str | None = None
-    intended_ensembl_gene_id: str | None = None
+    intended_ensembl_gene_id: str | None = CrossReferenceField.declare(database_name="ENSEMBL")
 
-    # Where the guide lands relative to gene structure
-    target_context: str | None = None  # one of TargetContext
+    # Where the guide lands relative to gene structure; uses the TargetContext enum
+    target_context: TargetContext | None = None
 
     # Reagent provenance
     library_name: str | None = None  # e.g. "Brunello", "CROPseq"
@@ -386,21 +417,19 @@ class GeneticPerturbationSchema(StableUIDBaseSchema):
         return self
 
 
-class BiologicPerturbationSchema(LanceModel):
+class BiologicPerturbationSchema(RegistryBaseSchema):
     """A biologic agent (protein, cytokine, antibody, etc.) applied to cells.
 
     Biologic perturbations are identified by the agent's name and, where
     possible, a UniProt accession for the protein involved.
     """
 
-    uid: str = Field(default_factory=make_uid)
-
     # Biologic identity
     biologic_name: str
-    biologic_type: str  # one of BiologicPerturbationType
+    biologic_type: BiologicPerturbationType  # Uses the BiologicPerturbationType enum
 
     # Protein identity, if applicable
-    uniprot_id: str | None
+    uniprot_id: str | None = CrossReferenceField.declare(database_name="UNIPROT")
 
     # Provenance
     vendor: str | None = None
@@ -449,21 +478,21 @@ FK_TABLE_SCHEMAS: dict[str, type[LanceModel]] = {
 
 
 class CellIndex(HoxBaseSchema):
-    # Assay used like Perturb-seq, Cell Painting, snATAC-seq, Drop-seq, etc.
-    assay: str
-    # The organism that the cells in this sample come from, e.g. human, mouse, etc.
-    organism: str
-    # Cell line used, e.g. A549, HeLa, etc. (if applicable), this is distinct from cell type
-    cell_line: str | None
+    # Assay used as EFO
+    assay: str = OntologyAlignedField.declare(ontology_name="EFO")
+    # The organism that the cells in this sample come from
+    organism: str = OntologyAlignedField.declare(ontology_name="NCBITAXON")
+    # Cell line used
+    cell_line: str | None = CrossReferenceField.declare(database_name="CELLOSAURUS")
     # Annotated cell type, does not apply to immortalized cell lines or iPSC-derived cells
     # Generally should only be used for primary cells or well-annotated cell lines like PBMCs
-    cell_type: str | None
+    cell_type: str | None = OntologyAlignedField.declare(ontology_name="CL")
     # Development stage, disease, and tissue only apply to primary cells. For example, `disease`
     # should be null even for a "cancer cell line".
-    development_stage: str | None
-    disease: str | None
-    tissue: str | None
-    donor_uid: str | None = ForeignKeyField.declare(target_schema=DonorSchema)
+    development_stage: str | None = OntologyAlignedField.declare(ontology_name="HSAPDV")
+    disease: str | None = OntologyAlignedField.declare(ontology_name="MONDO")
+    tissue: str | None = OntologyAlignedField.declare(ontology_name="UBERON")
+    donor_uid: str | None = RegistryKeyField.declare(target_schema=DonorSchema)
     # Number of days the cells were cultured in vitro before profiling, if applicable.
     days_in_vitro: float | None
     # Json dump string with additional metadata that doesn't fit in the schema
@@ -490,11 +519,15 @@ class CellIndex(HoxBaseSchema):
     # any other such combination. Lists must have exactly matching lengths.
     # UIDs and types go together: the type selects which perturbation table
     # the uid refers to.
-    perturbation_uids: list[str] | None = PolymorphicForeignKeyField.declare(
+    perturbation_uids: list[str] | None = PolymorphicRegistryKeyField.declare(
         type_field="perturbation_types",
-        variants=_PERTURBATION_FK_VARIANTS,
+        variants={
+            "small_molecule": SmallMoleculeSchema,
+            "genetic_perturbation": GeneticPerturbationSchema,
+            "biologic_perturbation": BiologicPerturbationSchema,
+        },
     )
-    perturbation_types: list[str] | None  # one of PerturbationType
+    perturbation_types: list[PerturbationType] | None  # Uses the PerturbationType enum
     # Concentrations for the perturbation in micromolar, if applicable, else use -1
     # to keep the lists equally long
     perturbation_concentrations_um: list[float] | None
@@ -522,10 +555,7 @@ class CellIndex(HoxBaseSchema):
         feature_registry_schema=ImageFeatureSchema,
     )
 
-    # Image tiles don't have a schema because they aren't features!
-    # TODO: For image data we might want to define a concept like "axis annotations"
-    # that are alternatives to the feature registry. Here for example, the axis annotations
-    # would be channel names probably.
+    # Image tiles don't have a feature registry because they aren't features!
     image_tiles: DenseZarrPointer | None = PointerField.declare(feature_space="image_tiles")
 
     # Auto-filled fields
@@ -539,6 +569,7 @@ class CellIndex(HoxBaseSchema):
     # sync automatically by :meth:`generate_has_pointer_flags` (instance
     # writes) and :meth:`compute_auto_fields` (bulk obs DataFrames), mirroring
     # how ``perturbation_search_string`` is derived.
+    # Only create these flag fields when working with more than 1 PointerField
     has_gene_expression: bool = False
     has_chromatin_accessibility: bool = False
     has_protein_abundance: bool = False
@@ -621,43 +652,3 @@ class CellIndex(HoxBaseSchema):
         # programmatically constructed CellIndex instances the flags are set
         # correctly by the generate_has_pointer_flags validator instead.
         return obs_df
-
-
-# ---------------------------------------------------------------------------
-# Dataset-perturbation index (materialized summary)
-# ---------------------------------------------------------------------------
-
-
-class DatasetPerturbationIndex(LanceModel):
-    """Materialized summary linking datasets to their perturbations.
-
-    Built at ingestion time. Enables queries like 'find all datasets
-    where TP53 was perturbed' without scanning CellIndex.
-    """
-
-    dataset_uid: str
-    perturbation_uid: str = PolymorphicForeignKeyField.declare(
-        type_field="perturbation_type",
-        variants=_PERTURBATION_FK_VARIANTS,
-    )
-    perturbation_type: PerturbationType
-
-    # Denormalized for search convenience — avoids a join to the
-    # perturbation tables for the most common query patterns
-    intended_gene_name: str | None = None  # for genetic
-    compound_name: str | None = None  # for small molecule
-    agent_name: str | None = None  # for biologic
-
-    # Summary stats
-    cell_count: int | None = None  # how many cells got this perturbation
-    control_cell_count: int | None = None  # how many matched controls
-
-    # Autofilled
-    uid: str = ""
-
-    @model_validator(mode="after")
-    def generate_uid(self) -> Self:
-        # Deterministic short hash of dataset and perturbation uids
-        key = f"{self.dataset_uid}_{self.perturbation_uid}".encode()
-        self.uid = hashlib.blake2b(key, digest_size=8).hexdigest()
-        return self
