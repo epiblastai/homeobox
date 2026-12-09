@@ -489,6 +489,42 @@ def _relations(view: AtlasView) -> tuple[list[Relation], bool]:
     return rels, True
 
 
+def cmd_indexes(args, view: AtlasView, out: Output) -> int:
+    if args.table:
+        view.require_table(args.table)
+    names = [args.table] if args.table else view.table_names
+    columns = ["table", "name", "type", "columns", "indexed_rows", "unindexed_rows", "size_bytes"]
+    if args.details:
+        columns.append("details")
+    rows = []
+    for name in names:
+        for index in view.open(name).list_indices():
+            row = [
+                name,
+                index.name,
+                index.index_type,
+                ", ".join(index.columns),
+                getattr(index, "num_indexed_rows", None),
+                getattr(index, "num_unindexed_rows", None),
+                getattr(index, "size_bytes", None),
+            ]
+            if args.details:
+                row.append(getattr(index, "index_details", None) or None)
+            rows.append(row)
+    notes = []
+    stale = [f"{r[0]}.{r[1]}" for r in rows if r[5]]
+    if stale:
+        notes.append(
+            f"Unindexed rows in: {', '.join(stale)}. Queries scan those rows until "
+            "the table is optimized."
+        )
+    if not rows:
+        notes.append(f"No indexes on {args.table}." if args.table else "No indexes.")
+    out.rows(columns, rows, notes=notes, null="")
+    view.report_uncommitted(names)
+    return 0
+
+
 def cmd_relations(args, view: AtlasView, out: Output) -> int:
     rels, from_ir = _relations(view)
     if args.table:

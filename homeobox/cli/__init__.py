@@ -20,6 +20,7 @@ POSITIONALS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "tables": ((), ("pattern",)),
     "schema": ((), ()),
     "relations": ((), ("table",)),
+    "indexes": ((), ("table",)),
     "show": (("table",), ()),
     "count": (("table",), ()),
     "values": (("table", "column"), ()),
@@ -31,6 +32,7 @@ NAVIGATION = {
     "tables": commands.cmd_tables,
     "schema": commands.cmd_schema,
     "relations": commands.cmd_relations,
+    "indexes": commands.cmd_indexes,
     "show": commands.cmd_show,
     "count": commands.cmd_count,
     "values": commands.cmd_values,
@@ -146,6 +148,9 @@ def build_parser() -> argparse.ArgumentParser:
         const="out",
         help="relations where TABLE depends on other tables",
     )
+
+    p = nav("indexes", "search indexes of a table, or of every table")
+    p.add_argument("--details", action="store_true", help="include each index's settings")
 
     p = nav("show", "print rows from a table (first 5 by default)")
     ends = p.add_mutually_exclusive_group()

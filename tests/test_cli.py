@@ -437,3 +437,30 @@ def test_not_an_atlas(capsys, tmp_path):
     assert code == 1 and "No homeobox atlas" in err
     code, _, err = run(capsys, "info", str(tmp_path / "missing"))
     assert code == 1 and "No atlas found" in err
+
+
+def test_indexes(capsys, atlas_dir):
+    doc = run_json(capsys, "indexes", atlas_dir)
+    found = {(r["table"], r["name"], r["type"], r["columns"]) for r in doc["rows"]}
+    assert ("_feature_layouts", "layout_uid_idx", "FTS", "layout_uid") in found
+    assert "details" not in doc["columns"]
+
+    doc = run_json(capsys, "indexes", atlas_dir, "_feature_layouts", "--details")
+    assert {r["table"] for r in doc["rows"]} == {"_feature_layouts"}
+    assert isinstance(doc["rows"][0]["details"], dict)
+
+    code, out, _ = run(capsys, "indexes", atlas_dir, "cells")
+    assert code == 0 and "No indexes on cells." in out
+    assert run(capsys, "indexes", atlas_dir, "nope")[0] == 1
+
+
+def test_indexes_report_unindexed_rows(capsys, atlas_dir):
+    table = lancedb.connect(atlas_dir + "/lance_db").open_table("cells")
+    table.create_scalar_index("uid")
+    _append_cells(atlas_dir, 3)
+    doc = run_json(capsys, "indexes", atlas_dir, "cells", "--live")
+    assert doc["rows"][0]["name"] == "uid_idx" and doc["rows"][0]["type"] == "BTree"
+    assert (doc["rows"][0]["indexed_rows"], doc["rows"][0]["unindexed_rows"]) == (20, 3)
+    assert "Unindexed rows in: cells.uid_idx" in doc["notes"][0]
+    # The snapshot predates the index.
+    assert run_json(capsys, "indexes", atlas_dir, "cells")["rows"] == []

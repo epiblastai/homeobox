@@ -66,6 +66,7 @@ Entries are stored in `~/.hox/config` (or `$HOX_CONFIG_DIR/config`), a TOML file
 | `hox tables [ATLAS] [PATTERN] [--names-only]` | Tables with role, row count and the version read |
 | `hox schema [ATLAS] [-t TABLE \| --enum NAME \| --full] [--arrow]` | Schema IR summary, or YAML for one table, one enum or the whole atlas |
 | `hox relations [ATLAS] [TABLE] [--in \| --out]` | Pointer, registry key, polymorphic and summary links between tables |
+| `hox indexes [ATLAS] [TABLE] [--details]` | Search indexes with type, columns, indexed and unindexed rows, and size |
 | `hox show [ATLAS] TABLE` | Rows (first 5 by default) |
 | `hox count [ATLAS] TABLE [--where EXPR]` | Row count |
 | `hox values [ATLAS] TABLE COLUMN [-n 20] [--where EXPR]` | Distinct values with counts, and unused enum values |
