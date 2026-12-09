@@ -21,6 +21,9 @@ dependencies = [
     "zarr>=3.1.0",
 ]
 
+[project.scripts]
+hox = "homeobox.cli:main"
+
 [tool.uv.workspace]
 members = ["homeobox_examples", "packages/*"]
 

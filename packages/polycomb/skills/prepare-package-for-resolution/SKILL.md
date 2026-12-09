@@ -28,18 +28,11 @@ Stage the **`DatasetSchema` scaffold** here (see step 3): the identity rows and 
   - **New atlas:** a schema YAML path from the user (ask if missing). Never assume the schema file, this is important to avoid wasted work. The path must be explicitly provided by the user somewhere in your conversation before proceeding. This is the YAML the `atlas-designer` skill produces.
   - **Existing atlas:** export the schema stored in the atlas's latest snapshot, then pass that file as `--schema` below. Ask the user for the atlas location if it is not given.
 
-    ```python
-    from homeobox.atlas import RaggedAtlas
-    from homeobox.schema.ir import dump_yaml
-
-    atlas = RaggedAtlas.checkout_latest("<atlas_root>/lance_db")
-    if atlas.schema_ir is None:
-        raise SystemExit("Atlas has no stored schema; ask the user for the schema YAML.")
-    with open("schema.yaml", "w") as f:
-        f.write(dump_yaml(atlas.schema_ir))
+    ```
+    hox schema <atlas_name_or_root> --full > schema.yaml
     ```
 
-    Do not edit the exported YAML: schema changes to an existing atlas are a manual process outside this skill.
+    If `hox` reports that the atlas has no snapshots or no stored schema IR, ask the user for the schema YAML. Do not edit the exported YAML: schema changes to an existing atlas are a manual process outside this skill.
 
 ## Workflow
 
