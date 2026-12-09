@@ -887,6 +887,11 @@ class AtlasVersionRecord(LanceModel):
         Total number of rows across all datasets at snapshot time.
     created_at:
         ISO-8601 UTC timestamp of when the snapshot was created.
+    schema_ir:
+        JSON-encoded schema IR reconciled against the tables at snapshot time
+        (see :class:`homeobox.schema.reconcile.StoredSchema`), or ``None`` if the
+        atlas has no declared schema. Older atlases lack this column; it is
+        added on their next snapshot.
     """
 
     version: int
@@ -900,3 +905,4 @@ class AtlasVersionRecord(LanceModel):
     created_at: str = Field(
         default_factory=lambda: datetime.datetime.now(datetime.timezone.utc).isoformat()
     )
+    schema_ir: str | None = None

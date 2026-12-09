@@ -110,6 +110,34 @@ ValueError: Atlas validation failed — fix errors before snapshotting:
 
 Snapshot will also fail if it detects that the currently checked out version of any tables in the atlas are not the latest versions. This can happen, for example, if data has been appended to tables since the atlas was opened. In that case we provide `atlas.refresh()`, which reopens all version-controlled tables to their latest versions.
 
+### Storing the schema IR
+
+Most of a schema YAML (the [schema IR](schemas.md)) has no LanceDB representation: docs, enums and their allowed values, foreign keys, ontology and cross-reference markers, summary and computed fields, constraints, defaults, and tables the atlas does not manage. To keep it with the data, declare the IR on the atlas, and every snapshot stores it in the `schema_ir` column of `atlas_versions`:
+
+```python
+from homeobox.schema.ir import load_yaml_file
+
+atlas = create_or_open_atlas(..., schema=load_yaml_file("schema.yaml"))
+# or, on an existing atlas:
+atlas.set_schema(load_yaml_file("schema.yaml"))
+atlas.snapshot()
+
+RaggedAtlas.checkout_latest(db_uri).schema_ir  # SchemaModel, or None
+```
+
+`snapshot()` does not store the IR verbatim. It reconciles it against the tables as stored: field names, order and types come from the Arrow schemas, pointer feature spaces from Arrow field metadata, and each pointer's registry from the snapshot's `registry_table_names`. Annotations are joined back onto fields by name. As a result:
+
+- New columns appear in the IR without annotations.
+- Annotations on columns that no longer exist are dropped, along with constraints and computed fields that depend on them.
+- Types are taken from storage (e.g. a field declared `str` but written as nullable becomes `str | None`).
+- Declared tables that do not exist yet keep their declared definition.
+
+Each of these is reported as a `SchemaReconciliationWarning`. Snapshot refuses with a `ValueError` if the IR cannot be stored consistently: an enum declared on a non-string column, a value stored in an enum-typed column that the enum does not allow, or a foreign key, summary, or type that references something unknown. `atlas.reconcile_schema()` runs the same check without snapshotting.
+
+The IR is carried forward: `open()` loads it from the newest snapshot, so later snapshots keep storing it without calling `set_schema()` again. Use `set_schema()` to change docs, enum values, or other annotations. IR tables are named by schema class and Lance tables are not always; the mapping is inferred for registries, the dataset table, and a single obs table, and can be overridden with `set_schema(..., table_names={...})`.
+
+Atlases created before this column existed gain it on their next snapshot.
+
 ---
 
 ## Accessing a snapshot: `checkout()`
