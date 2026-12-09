@@ -2,6 +2,7 @@
 
 import json
 import os
+import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any
@@ -36,6 +37,15 @@ from homeobox.schema import (
     _extract_pointer_fields,
     _infer_pointer_fields_from_arrow,
 )
+from homeobox.schema.ir import SchemaModel
+from homeobox.schema.reconcile import (
+    ReconcileResult,
+    SchemaReconciliationWarning,
+    StoredSchema,
+    enum_value_errors,
+    infer_table_names,
+)
+from homeobox.schema.reconcile import reconcile_schema as _reconcile_schema
 from homeobox.util import sql_escape
 
 # Maximum number of GroupReader objects kept alive in the RaggedAtlas cache.
@@ -227,6 +237,22 @@ def _recorded_registry_names(version_table: lancedb.table.Table) -> dict[str, st
     return json.loads(newest["registry_table_names"])
 
 
+def _stored_schema_from_row(row: dict) -> StoredSchema | None:
+    """The schema IR stored in a snapshot row, or ``None`` (absent / older atlas)."""
+    text = row.get("schema_ir")
+    return StoredSchema.from_json(text) if text else None
+
+
+def _recorded_schema(version_table: lancedb.table.Table) -> StoredSchema | None:
+    """The schema IR stored in the newest snapshot, or ``None``."""
+    if "schema_ir" not in version_table.schema.names:
+        return None
+    rows = version_table.search().select(["version", "schema_ir"]).to_polars()
+    if rows.is_empty():
+        return None
+    return _stored_schema_from_row(rows.sort("version").row(-1, named=True))
+
+
 # ---------------------------------------------------------------------------
 # RaggedAtlas
 # ---------------------------------------------------------------------------
@@ -308,6 +334,10 @@ class RaggedAtlas:
         self._feature_layouts_table = feature_layouts_table
 
         self._checked_out_version: int | None = None
+        # Declared schema IR: carried forward from the newest (or checked-out)
+        # snapshot, or set by create()/set_schema(). snapshot() reconciles it
+        # against the live tables and stores the result.
+        self._schema: StoredSchema | None = None
 
         # Instance-level LRU cache: one GroupReader per (zarr_group, feature_space).
         # Capped at _MAX_GROUP_READERS to prevent unbounded memory growth during
@@ -334,6 +364,8 @@ class RaggedAtlas:
         registry_schemas: dict[str, type[FeatureBaseSchema] | RegistrySpec],
         version_table_name: str = "atlas_versions",
         store_kwargs: dict | None = None,
+        schema: SchemaModel | None = None,
+        schema_table_names: dict[str, str] | None = None,
     ) -> "RaggedAtlas":
         """Create a new atlas, initialising the LanceDB tables.
 
@@ -368,6 +400,13 @@ class RaggedAtlas:
         store_kwargs:
             Extra keyword arguments forwarded to ``lancedb.connect`` as
             ``storage_options`` (e.g. ``region``, ``skip_signature``).
+        schema:
+            Optional schema IR describing the atlas, typically loaded from the
+            schema YAML. It is stored, reconciled against the tables, on every
+            :meth:`snapshot`. See :meth:`set_schema`.
+        schema_table_names:
+            Optional ``{ir_table_name: lance_table_name}`` overrides, forwarded
+            to :meth:`set_schema`.
         """
         if not obs_schemas:
             raise ValueError("obs_schemas must contain at least one obs table.")
@@ -404,7 +443,7 @@ class RaggedAtlas:
 
         root = zarr.open_group(zarr.storage.ObjectStore(store), mode="w")
 
-        return cls(
+        atlas = cls(
             db=db,
             obs_tables=obs_tables,
             obs_schemas=dict(obs_schemas),
@@ -414,6 +453,9 @@ class RaggedAtlas:
             version_table=version_table,
             feature_layouts_table=feature_layouts_table,
         )
+        if schema is not None:
+            atlas.set_schema(schema, table_names=schema_table_names)
+        return atlas
 
     @classmethod
     def open(
@@ -516,7 +558,7 @@ class RaggedAtlas:
 
         root = zarr.open_group(zarr.storage.ObjectStore(store), mode="a")
 
-        return cls(
+        atlas = cls(
             db=db,
             obs_tables=obs_tables,
             obs_schemas=obs_schemas_full,
@@ -526,6 +568,8 @@ class RaggedAtlas:
             version_table=version_table,
             feature_layouts_table=feature_layouts_table,
         )
+        atlas._schema = _recorded_schema(version_table)
+        return atlas
 
     # -- Store helpers ------------------------------------------------------
 
@@ -1334,6 +1378,96 @@ class RaggedAtlas:
 
     # -- Versioning ---------------------------------------------------------
 
+    # -- Schema IR ----------------------------------------------------------
+
+    @property
+    def schema_ir(self) -> SchemaModel | None:
+        """The atlas's schema IR, or ``None`` if none was declared.
+
+        After :meth:`open` / :meth:`checkout` this is the IR stored in the newest
+        (or checked-out) snapshot, i.e. already reconciled against the tables.
+        After :meth:`create` or :meth:`set_schema` it is the declared IR until
+        the next :meth:`snapshot` reconciles it.
+        """
+        return None if self._schema is None else self._schema.model
+
+    @property
+    def schema_table_names(self) -> dict[str, str]:
+        """``{ir_table_name: lance_table_name}`` for IR tables whose names differ."""
+        return {} if self._schema is None else dict(self._schema.table_names)
+
+    def set_schema(
+        self,
+        schema: SchemaModel | None,
+        *,
+        table_names: dict[str, str] | None = None,
+    ) -> None:
+        """Declare (or replace) the atlas's schema IR; stored at the next snapshot.
+
+        The IR supplies what LanceDB cannot: docs, enums, foreign keys, ontology
+        and cross-reference markers, summaries, computed fields, constraints,
+        defaults, and tables the atlas does not manage. Table structure is
+        always re-derived from the stored tables when snapshotting.
+
+        IR tables are named by schema class, Lance tables are not always: the
+        mapping is inferred for feature registries (through the obs pointers'
+        feature spaces), the dataset table, and a single obs table. Every other
+        IR table is assumed to share its Lance table's name. ``table_names``
+        overrides the inference as ``{ir_table_name: lance_table_name}``.
+
+        Pass ``None`` to stop storing a schema IR from the next snapshot on.
+        """
+        if schema is None:
+            self._schema = None
+            return
+        mapping = infer_table_names(
+            schema,
+            obs_tables=list(self._obs_tables),
+            dataset_table=self._dataset_table.name,
+            registry_tables={fs: t.name for fs, t in self._registry_tables.items()},
+            overrides=table_names,
+        )
+        self._schema = StoredSchema(model=schema, table_names=mapping)
+
+    def reconcile_schema(self) -> ReconcileResult | None:
+        """Reconcile the schema IR against the current tables without snapshotting.
+
+        Returns ``None`` when the atlas has no schema IR. This is the check
+        :meth:`snapshot` runs: ``errors`` would make it refuse, ``warnings``
+        describe annotations that would be dropped or types that changed.
+        Enum-typed columns are scanned to confirm their values are allowed.
+        """
+        if self._schema is None:
+            return None
+        stored = self._schema
+        handles: dict[str, lancedb.table.Table] = {t.name: t for t in self._iter_managed_tables()}
+        existing = set(self.db.list_tables().tables)
+        for table in stored.model.emit_order():
+            name = stored.lance_table_name(table.name)
+            if name not in handles and name in existing:
+                handles[name] = self.db.open_table(name)
+
+        managed: dict[str, str] = {name: "obs" for name in self._obs_tables}
+        managed[self._dataset_table.name] = "dataset"
+        registry_names = {fs: t.name for fs, t in self._registry_tables.items()}
+        for name in registry_names.values():
+            managed[name] = "registry"
+
+        result = _reconcile_schema(
+            stored,
+            {name: handle.schema for name, handle in handles.items()},
+            registry_table_names=registry_names,
+            managed_tables=managed,
+        )
+        if result.errors:
+            return result
+        enum_errors = enum_value_errors(result.schema, handles)
+        return ReconcileResult(
+            schema=result.schema,
+            warnings=result.warnings,
+            errors=tuple(enum_errors),
+        )
+
     def snapshot(self, *, ignore_missing_zarr: bool = False) -> int:
         """Record a consistent snapshot of all table versions.
 
@@ -1341,6 +1475,12 @@ class RaggedAtlas:
         Raises ``ValueError`` if validation errors are found, or ``RuntimeError``
         if any held table handle is behind the on-disk state (call
         :meth:`refresh` and retry).
+
+        If the atlas has a schema IR (see :meth:`set_schema`), it is reconciled
+        against the tables (see :meth:`reconcile_schema`) and the result is
+        stored in the snapshot record. Reconciliation errors raise
+        ``ValueError``; dropped annotations and changed types are reported as
+        :class:`~homeobox.schema.reconcile.SchemaReconciliationWarning`.
 
         Parameters
         ----------
@@ -1371,6 +1511,23 @@ class RaggedAtlas:
                 + "\n".join(f"  • {e}" for e in errors)
             )
 
+        stored_schema: StoredSchema | None = None
+        if self._schema is not None:
+            result = self.reconcile_schema()
+            assert result is not None
+            for message in result.warnings:
+                warnings.warn(message, SchemaReconciliationWarning, stacklevel=2)
+            if result.errors:
+                raise ValueError(
+                    "Schema IR reconciliation failed — fix the schema (set_schema) or the "
+                    "data before snapshotting:\n" + "\n".join(f"  • {e}" for e in result.errors)
+                )
+            stored_schema = result.schema
+
+        # Atlases created before schema IRs were stored lack the column.
+        if "schema_ir" not in self._version_table.schema.names:
+            self._version_table.add_columns(pa.field("schema_ir", pa.string()))
+
         existing = self._version_table.search().select(["version"]).to_polars()
         if existing.is_empty():
             next_version = 0
@@ -1392,8 +1549,10 @@ class RaggedAtlas:
             registry_table_versions=json.dumps(registry_versions),
             feature_layouts_table_version=self._feature_layouts_table.version,
             total_rows=total_rows,
+            schema_ir=stored_schema.to_json() if stored_schema is not None else None,
         )
         self._version_table.add([record])
+        self._schema = stored_schema
         return next_version
 
     @staticmethod
@@ -1519,6 +1678,7 @@ class RaggedAtlas:
             feature_layouts_table=feature_layouts_table,
         )
         atlas._checked_out_version = version
+        atlas._schema = _stored_schema_from_row(row)
         return atlas
 
     @classmethod
@@ -1603,7 +1763,7 @@ class RaggedAtlas:
 
         root = zarr.open_group(zarr.storage.ObjectStore(store), mode="a")
 
-        return cls(
+        atlas = cls(
             db=db,
             obs_tables=obs_tables,
             obs_schemas=resolved_schemas,
@@ -1613,6 +1773,8 @@ class RaggedAtlas:
             version_table=version_table,
             feature_layouts_table=feature_layouts_table,
         )
+        atlas._schema = _stored_schema_from_row(row)
+        return atlas
 
     @classmethod
     def checkout_latest(
@@ -1678,6 +1840,8 @@ def create_or_open_atlas(
     registry_schemas: dict[str, type[FeatureBaseSchema] | RegistrySpec],
     version_table_name: str = "atlas_versions",
     store_kwargs: dict | None = None,
+    schema: SchemaModel | None = None,
+    schema_table_names: dict[str, str] | None = None,
 ) -> RaggedAtlas:
     """Create a new atlas or open an existing one.
 
@@ -1714,6 +1878,13 @@ def create_or_open_atlas(
         Extra keyword arguments forwarded to ``obstore.store.from_url``
         when constructing the zarr store (e.g. ``region``,
         ``skip_signature``, ``credential_provider``).
+    schema:
+        Optional schema IR. On creation it is passed to :meth:`RaggedAtlas.create`;
+        when reopening it replaces the IR carried forward from the newest
+        snapshot (see :meth:`RaggedAtlas.set_schema`). Either way it is stored
+        at the next snapshot.
+    schema_table_names:
+        Optional ``{ir_table_name: lance_table_name}`` overrides for ``schema``.
     """
     if not obs_schemas:
         raise ValueError("obs_schemas must contain at least one obs table.")
@@ -1794,7 +1965,7 @@ def create_or_open_atlas(
                 )
             registry_tables[fs] = found
 
-        return RaggedAtlas.open(
+        atlas = RaggedAtlas.open(
             db_uri=db_uri,
             obs_table_names=obs_names,
             obs_schemas=dict(obs_schemas),
@@ -1804,6 +1975,9 @@ def create_or_open_atlas(
             version_table_name=version_table_name,
             store_kwargs=store_kwargs,
         )
+        if schema is not None:
+            atlas.set_schema(schema, table_names=schema_table_names)
+        return atlas
     else:
         return RaggedAtlas.create(
             db_uri=db_uri,
@@ -1814,4 +1988,6 @@ def create_or_open_atlas(
             registry_schemas=registry_schemas,
             version_table_name=version_table_name,
             store_kwargs=store_kwargs,
+            schema=schema,
+            schema_table_names=schema_table_names,
         )
