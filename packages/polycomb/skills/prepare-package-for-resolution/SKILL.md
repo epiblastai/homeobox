@@ -1,6 +1,6 @@
 ---
 name: prepare-package-for-resolution
-description: Use after create-data-package when a coalesced data package and homeobox schema YAML IR are ready. Stages per-dataset OBS and VAR, the per-dataset DatasetSchema scaffold, and collection-level LIBRARY tables into Lance.
+description: Use after create-data-package when a coalesced data package and a homeobox schema YAML IR (provided for a new atlas, or exported from an existing atlas) are ready. Stages per-dataset OBS and VAR, the per-dataset DatasetSchema scaffold, and collection-level LIBRARY tables into Lance.
 ---
 
 # Prepare package for resolution
@@ -24,7 +24,22 @@ Stage the **`DatasetSchema` scaffold** here (see step 3): the identity rows and 
 ## Expected input
 
 - A coalesced collection with `collection.json` at the root
-- A schema YAML IR path from the user (ask if missing). Never assume the schema file, this is important to avoid wasted work. The schema YAML path must be explicitly provided by the user somewhere in your conversation before proceeding. This is the YAML the `atlas-designer` skill produces; the scripts parse it directly (no schema Python is executed).
+- A schema YAML IR. The scripts parse it directly (no schema Python is executed). Where it comes from depends on the target atlas:
+  - **New atlas:** a schema YAML path from the user (ask if missing). Never assume the schema file, this is important to avoid wasted work. The path must be explicitly provided by the user somewhere in your conversation before proceeding. This is the YAML the `atlas-designer` skill produces.
+  - **Existing atlas:** export the schema stored in the atlas's latest snapshot, then pass that file as `--schema` below. Ask the user for the atlas location if it is not given.
+
+    ```python
+    from homeobox.atlas import RaggedAtlas
+    from homeobox.schema.ir import dump_yaml
+
+    atlas = RaggedAtlas.checkout_latest("<atlas_root>/lance_db")
+    if atlas.schema_ir is None:
+        raise SystemExit("Atlas has no stored schema; ask the user for the schema YAML.")
+    with open("schema.yaml", "w") as f:
+        f.write(dump_yaml(atlas.schema_ir))
+    ```
+
+    Do not edit the exported YAML: schema changes to an existing atlas are a manual process outside this skill.
 
 ## Workflow
 
