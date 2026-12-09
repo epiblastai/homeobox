@@ -45,6 +45,7 @@ nav:
     - Feature Layouts: feature_layouts.md
     - Array Storage: array_storage.md
     - Versioning: versioning.md
+  - Command Line: cli.md
   - Reference:
     - Schemas: schemas.md
     - Pointer Types: pointer_types.md
