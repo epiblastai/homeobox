@@ -122,7 +122,7 @@ atlas = create_or_open_atlas(..., schema=load_yaml_file("schema.yaml"))
 atlas.set_schema(load_yaml_file("schema.yaml"))
 atlas.snapshot()
 
-RaggedAtlas.checkout_latest(db_uri).schema_ir   # SchemaModel, or None
+RaggedAtlas.checkout_latest(db_uri).schema_ir  # SchemaModel, or None
 ```
 
 `snapshot()` does not store the IR verbatim. It reconciles it against the tables as stored: field names, order and types come from the Arrow schemas, pointer feature spaces from Arrow field metadata, and each pointer's registry from the snapshot's `registry_table_names`. Annotations are joined back onto fields by name. As a result:
