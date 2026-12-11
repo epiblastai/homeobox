@@ -1,8 +1,9 @@
 """Gene name/ID resolution against local LanceDB reference tables.
 
 Primary resolution path uses local LanceDB tables (organisms, genomic_features,
-genomic_feature_aliases) for fast, offline, deterministic resolution. The mygene
-and ensembl REST utilities are retained as standalone helpers for enrichment.
+genomic_feature_aliases) for fast, offline, deterministic resolution. Symbols
+missing locally fall back to the Ensembl REST API (``polycomb.ensembl``) and
+Ensembl IDs to ``gget.info``.
 
 Two input lanes run on the shared resolver pipeline (see
 ``specs/resolver-framework.md``): symbols resolve through the alias table with
@@ -18,6 +19,7 @@ from typing import Literal
 import polars as pl
 from homeobox.util import sql_escape
 
+from polycomb.ensembl import search_gene_symbol
 from polycomb.metadata_table import (
     GENOMIC_FEATURE_ALIASES_TABLE,
     GENOMIC_FEATURES_TABLE,
@@ -152,12 +154,6 @@ def _optional_int(value) -> int | None:
     return int(float(text))
 
 
-def _synonyms_contain(value, key: str) -> bool:
-    if not isinstance(value, list):
-        return False
-    return key in {str(item).lower() for item in value}
-
-
 def _batch_lookup_features(ensembl_gene_ids: list[str], scientific_name: str) -> pl.DataFrame:
     """Batch lookup genomic_features by ensembl_gene_id, returning a polars DataFrame."""
     if not ensembl_gene_ids:
@@ -277,55 +273,30 @@ class GeneFeatureEnricher:
         return results
 
 
-class GeneSymbolGgetFallback:
-    """Fallback: resolve exact symbols/synonyms through Ensembl via gget.search."""
+class GeneSymbolEnsemblFallback:
+    """Fallback: resolve exact symbols/synonyms through the Ensembl REST API."""
 
     def try_resolve(self, key: str, original: str, ctx: ResolverContext) -> GeneResolution | None:
         species = ctx.extras.get("scientific_name")
         if not isinstance(species, str) or not species:
             return None
         try:
-            import gget
-
-            df = gget.search(original, species=species, id_type="gene", limit=None, verbose=False)
+            matches, matched_on = search_gene_symbol(original, species)
         except Exception:
             return None
-        if df is None or df.empty:
+        if not matches:
             return None
-        required_columns = {"ensembl_id", "gene_name", "biotype", "synonym"}
-        if not required_columns.issubset(df.columns):
-            return None
+        if matched_on == "name":
+            source, confidence = "ensembl_symbol", 1.0
+        else:
+            source, confidence = "ensembl_symbol_synonym", 0.9
 
-        candidate_df = df[df["ensembl_id"].apply(lambda value: _is_ensembl_id(str(value)))]
-        if candidate_df.empty:
-            return None
-
-        exact_gene = candidate_df[candidate_df["gene_name"].str.lower() == key]
-        source = "gget_search"
-        confidence = 1.0
-        matches = exact_gene
-        if matches.empty:
-            exact_synonym = candidate_df[
-                candidate_df["synonym"].apply(lambda value: _synonyms_contain(value, key))
-            ]
-            matches = exact_synonym
-            confidence = 0.9
-            source = "gget_search_synonym"
-        if matches.empty:
-            return None
-
-        matches = matches.assign(
-            _is_protein_coding=matches["biotype"].apply(lambda value: value == "protein_coding")
-        ).sort_values("_is_protein_coding", ascending=False)
-        rows = list(matches.iter_rows(named=True)) if hasattr(matches, "iter_rows") else None
-        if rows is None:
-            rows = [row.to_dict() for _, row in matches.iterrows()]
-        picked = rows[0]
-        ensembl_id = _base_ensembl_id(str(picked["ensembl_id"]))
+        picked = matches[0]
+        ensembl_id = _base_ensembl_id(picked.ensembl_id)
         alternatives = [
-            _base_ensembl_id(str(row["ensembl_id"]))
-            for row in rows[1:]
-            if _base_ensembl_id(str(row["ensembl_id"])) != ensembl_id
+            _base_ensembl_id(m.ensembl_id)
+            for m in matches[1:]
+            if _base_ensembl_id(m.ensembl_id) != ensembl_id
         ]
         return GeneResolution(
             input_value=original,
@@ -334,7 +305,7 @@ class GeneSymbolGgetFallback:
             source=source,
             alternatives=alternatives,
             ensembl_gene_id=ensembl_id,
-            symbol=picked.get("gene_name"),
+            symbol=picked.gene_name,
             organism=ctx.organism,
         )
 
@@ -458,7 +429,7 @@ gene_symbol_pipeline: ResolverPipeline[GeneResolution] = ResolverPipeline(
     local_lookup=AliasLookup(GENOMIC_FEATURE_ALIASES_TABLE, "ensembl_gene_id"),
     disambiguator=CanonicalAliasDisambiguator(),
     enricher=GeneFeatureEnricher(),
-    fallbacks=[GeneSymbolGgetFallback()],
+    fallbacks=[GeneSymbolEnsemblFallback()],
 )
 
 gene_ensembl_pipeline: ResolverPipeline[GeneResolution] = ResolverPipeline(

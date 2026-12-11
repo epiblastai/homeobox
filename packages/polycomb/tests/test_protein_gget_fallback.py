@@ -3,6 +3,8 @@ from types import SimpleNamespace
 
 import pandas as pd
 
+from polycomb import proteins
+from polycomb.ensembl import EnsemblGeneMatch
 from polycomb.metadata_table import configure_reference_db
 from polycomb.proteins import resolve_proteins
 
@@ -45,29 +47,12 @@ def test_resolve_proteins_uses_gget_info_ensembl_id_fallback(tmp_path, monkeypat
     assert result.confidence == 1.0
 
 
-def test_resolve_proteins_uses_gget_search_then_info_symbol_fallback(tmp_path, monkeypatch) -> None:
+def test_resolve_proteins_uses_ensembl_symbol_then_info_fallback(tmp_path, monkeypatch) -> None:
     configure_reference_db(str(tmp_path / "missing_reference_db"))
 
-    def fake_search(*args, **kwargs):
-        assert args == ("TP53",)
-        assert kwargs["species"] == "homo_sapiens"
-        assert kwargs["id_type"] == "gene"
-        return pd.DataFrame(
-            [
-                {
-                    "ensembl_id": "ENSG00000002822",
-                    "gene_name": "MAD1L1",
-                    "biotype": "protein_coding",
-                    "synonym": ["TP53I9"],
-                },
-                {
-                    "ensembl_id": "ENSG00000141510",
-                    "gene_name": "TP53",
-                    "biotype": "protein_coding",
-                    "synonym": ["P53"],
-                },
-            ]
-        )
+    def fake_search(symbol, species):
+        assert (symbol, species) == ("TP53", "homo_sapiens")
+        return [EnsemblGeneMatch("ENSG00000141510", "TP53", "protein_coding")], "name"
 
     def fake_info(*args, **kwargs):
         assert args == ("ENSG00000141510",)
@@ -83,7 +68,8 @@ def test_resolve_proteins_uses_gget_search_then_info_symbol_fallback(tmp_path, m
             index=["ENSG00000141510"],
         )
 
-    monkeypatch.setitem(sys.modules, "gget", SimpleNamespace(search=fake_search, info=fake_info))
+    monkeypatch.setattr(proteins, "search_gene_symbol", fake_search)
+    monkeypatch.setitem(sys.modules, "gget", SimpleNamespace(info=fake_info))
 
     report = resolve_proteins(["TP53"], organism="human")
 
@@ -94,27 +80,16 @@ def test_resolve_proteins_uses_gget_search_then_info_symbol_fallback(tmp_path, m
     assert result.uniprot_id == "P04637"
     assert result.gene_name == "TP53"
     assert result.protein_name == "Cellular tumor antigen p53"
-    assert result.source == "gget_search_info"
+    assert result.source == "ensembl_symbol_info"
     assert result.confidence == 1.0
 
 
-def test_resolve_proteins_uses_gget_search_synonym_then_info_fallback(
-    tmp_path, monkeypatch
-) -> None:
+def test_resolve_proteins_uses_ensembl_synonym_then_info_fallback(tmp_path, monkeypatch) -> None:
     configure_reference_db(str(tmp_path / "missing_reference_db"))
 
-    def fake_search(*args, **kwargs):
-        assert args == ("p53",)
-        return pd.DataFrame(
-            [
-                {
-                    "ensembl_id": "ENSG00000141510",
-                    "gene_name": "TP53",
-                    "biotype": "protein_coding",
-                    "synonym": ["P53"],
-                }
-            ]
-        )
+    def fake_search(symbol, species):
+        assert symbol == "p53"
+        return [EnsemblGeneMatch("ENSG00000141510", "TP53", "protein_coding", ["P53"])], "synonym"
 
     def fake_info(*args, **kwargs):
         assert args == ("ENSG00000141510",)
@@ -130,7 +105,8 @@ def test_resolve_proteins_uses_gget_search_synonym_then_info_fallback(
             index=["ENSG00000141510"],
         )
 
-    monkeypatch.setitem(sys.modules, "gget", SimpleNamespace(search=fake_search, info=fake_info))
+    monkeypatch.setattr(proteins, "search_gene_symbol", fake_search)
+    monkeypatch.setitem(sys.modules, "gget", SimpleNamespace(info=fake_info))
 
     report = resolve_proteins(["p53"], organism="human")
 
@@ -138,5 +114,5 @@ def test_resolve_proteins_uses_gget_search_synonym_then_info_fallback(
     result = report.results[0]
     assert result.resolved_value == "P04637"
     assert result.gene_name == "TP53"
-    assert result.source == "gget_search_synonym_info"
+    assert result.source == "ensembl_symbol_synonym_info"
     assert result.confidence == 0.9

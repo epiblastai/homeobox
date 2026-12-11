@@ -11,11 +11,10 @@ from typing import Literal
 import polars as pl
 from homeobox.util import sql_escape
 
+from polycomb.ensembl import search_gene_symbol
 from polycomb.genes import (
     _base_ensembl_id,
-    _is_ensembl_id,
     _scientific_name_for_organism,
-    _synonyms_contain,
 )
 from polycomb.metadata_table import (
     PROTEIN_ALIASES_TABLE,
@@ -234,8 +233,8 @@ class ProteinGgetFallback:
 
     ``gget.info`` accepts Ensembl gene/transcript/translation IDs and returns
     UniProt metadata. It does not resolve UniProt accessions directly in the
-    installed gget version, so non-Ensembl inputs first use ``gget.search`` for
-    an exact gene-symbol or synonym hit.
+    installed gget version, so non-Ensembl inputs are first matched to a gene
+    by exact symbol or synonym through the Ensembl REST API.
     """
 
     def try_resolve(
@@ -254,38 +253,16 @@ class ProteinGgetFallback:
         if not isinstance(species, str) or not species:
             return None
         try:
-            import gget
-
-            df = gget.search(original, species=species, id_type="gene", limit=None, verbose=False)
+            matches, matched_on = search_gene_symbol(original, species)
         except Exception:
             return None
-        if df is None or df.empty:
+        if not matches:
             return None
-        required_columns = {"ensembl_id", "gene_name", "biotype", "synonym"}
-        if not required_columns.issubset(df.columns):
-            return None
-
-        candidate_df = df[df["ensembl_id"].apply(lambda value: _is_ensembl_id(str(value)))]
-        if candidate_df.empty:
-            return None
-
-        matches = candidate_df[candidate_df["gene_name"].str.lower() == key]
-        source = "gget_search_info"
-        confidence = 1.0
-        if matches.empty:
-            matches = candidate_df[
-                candidate_df["synonym"].apply(lambda value: _synonyms_contain(value, key))
-            ]
-            source = "gget_search_synonym_info"
-            confidence = 0.9
-        if matches.empty:
-            return None
-
-        matches = matches.assign(
-            _is_protein_coding=matches["biotype"].apply(lambda value: value == "protein_coding")
-        ).sort_values("_is_protein_coding", ascending=False)
-        picked = matches.iloc[0].to_dict()
-        ensembl_id = _base_ensembl_id(str(picked["ensembl_id"]))
+        if matched_on == "name":
+            source, confidence = "ensembl_symbol_info", 1.0
+        else:
+            source, confidence = "ensembl_symbol_synonym_info", 0.9
+        ensembl_id = _base_ensembl_id(matches[0].ensembl_id)
         return self._resolve_ensembl_id(
             ensembl_id,
             original,

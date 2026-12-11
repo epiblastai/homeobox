@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-from polycomb import guide_rna, ontologies
+from polycomb import genes, guide_rna, ontologies, proteins
 from polycomb.metadata_table import configure_reference_db, initialize_reference_db
 from polycomb.registry import RESOLVER_TOOLS
 from polycomb.types import GuideRnaResolution, ResolutionReport
@@ -35,25 +35,10 @@ def _mock_guide_fallback(monkeypatch) -> None:
 
 
 def _mock_empty_gget(monkeypatch) -> None:
-    empty_search = pd.DataFrame(
-        columns=[
-            "ensembl_id",
-            "gene_name",
-            "ensembl_description",
-            "ext_ref_description",
-            "biotype",
-            "synonym",
-            "url",
-        ]
-    )
-    empty_info = pd.DataFrame()
+    monkeypatch.setattr(genes, "search_gene_symbol", lambda *args, **kwargs: ([], None))
+    monkeypatch.setattr(proteins, "search_gene_symbol", lambda *args, **kwargs: ([], None))
     monkeypatch.setitem(
-        sys.modules,
-        "gget",
-        SimpleNamespace(
-            search=lambda *args, **kwargs: empty_search,
-            info=lambda *args, **kwargs: empty_info,
-        ),
+        sys.modules, "gget", SimpleNamespace(info=lambda *args, **kwargs: pd.DataFrame())
     )
 
 

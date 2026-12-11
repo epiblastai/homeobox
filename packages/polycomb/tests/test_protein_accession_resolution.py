@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import lancedb
 import pytest
 
+from polycomb import proteins
 from polycomb.metadata_table import configure_reference_db, initialize_reference_db
 from polycomb.proteins import _is_uniprot_accession, resolve_proteins
 
@@ -47,7 +48,7 @@ PROTEIN_ROWS = [
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    """Keep the name lane's gget fallback off the network.
+    """Keep the name lane's Ensembl/gget fallbacks off the network.
 
     Without this the name lane silently reaches UniProt/Ensembl, which makes the
     tests slow and their outcome depend on what a remote service says today.
@@ -56,7 +57,8 @@ def offline(monkeypatch):
     def unavailable(*args, **kwargs):
         raise RuntimeError("network disabled in tests")
 
-    monkeypatch.setitem(sys.modules, "gget", SimpleNamespace(search=unavailable, info=unavailable))
+    monkeypatch.setattr(proteins, "search_gene_symbol", unavailable)
+    monkeypatch.setitem(sys.modules, "gget", SimpleNamespace(info=unavailable))
 
 
 @pytest.fixture
