@@ -1,0 +1,127 @@
+"""Swappable implementations ("backends") behind the public ``resolve_*`` tools.
+
+A public resolver such as ``resolve_guide_sequences`` fixes the contract: its
+arguments and the ``Resolution`` subtype in the report it returns. The
+``ResolverPipeline`` that does the work is looked up here by tool name at call
+time, so every caller (``RESOLVER_TOOLS``, skill scripts, and direct imports)
+goes through the same implementation.
+
+polycomb registers its built-in pipelines. Another installed package can replace
+one by exposing an entry point in the ``polycomb.backends`` group::
+
+    [project.entry-points."polycomb.backends"]
+    bowtie = "my_package.polycomb_plugin:backends"
+
+The entry point is a zero-argument callable that returns a list of
+:class:`Backend`. Plugins are loaded once, on the first lookup. Installing the
+package activates its backends; uninstalling it restores the built-ins. Two
+plugins claiming the same tool is an error.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from importlib.metadata import entry_points
+
+from polycomb.resolvers.pipeline import ResolverPipeline
+
+ENTRY_POINT_GROUP = "polycomb.backends"
+BUILTIN_SOURCE = "builtin"
+
+
+@dataclass(frozen=True)
+class Backend:
+    """One implementation of a public resolver tool.
+
+    ``options`` names the backend-specific keyword arguments it accepts beyond
+    the tool's own signature; they reach the pipeline as ``ctx.extras``.
+    """
+
+    tool: str
+    pipeline: ResolverPipeline
+    description: str = ""
+    options: frozenset[str] = field(default_factory=frozenset)
+    source: str = BUILTIN_SOURCE
+
+    def check_options(self, options: dict[str, object]) -> None:
+        unknown = sorted(set(options) - self.options)
+        if unknown:
+            accepted = ", ".join(sorted(self.options)) or "none"
+            raise TypeError(
+                f"{self.tool} backend {self.source!r} does not accept option(s) "
+                f"{unknown}. Accepted options: {accepted}"
+            )
+
+
+_builtins: dict[str, Backend] = {}
+_overrides: dict[str, Backend] = {}
+_plugins_loaded = False
+
+
+def register_builtin(backend: Backend) -> None:
+    """Register polycomb's own implementation of a tool (called at import time)."""
+    if backend.source != BUILTIN_SOURCE:
+        raise ValueError(f"Built-in backend for {backend.tool!r} must use source 'builtin'")
+    _builtins[backend.tool] = backend
+
+
+def _load_plugins() -> None:
+    global _plugins_loaded
+    if _plugins_loaded:
+        return
+    _plugins_loaded = True  # set first so a failing plugin is not retried per call
+    for ep in entry_points(group=ENTRY_POINT_GROUP):
+        try:
+            factory: Callable[[], list[Backend]] = ep.load()
+            backends = factory()
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to load polycomb backend plugin {ep.name!r} ({ep.value})"
+            ) from exc
+        for backend in backends:
+            backend = Backend(
+                tool=backend.tool,
+                pipeline=backend.pipeline,
+                description=backend.description,
+                options=backend.options,
+                source=ep.name,
+            )
+            existing = _overrides.get(backend.tool)
+            if existing is not None:
+                raise RuntimeError(
+                    f"Backend plugins {existing.source!r} and {ep.name!r} both "
+                    f"override {backend.tool!r}; uninstall one of them"
+                )
+            _overrides[backend.tool] = backend
+
+
+def get_backend(tool: str) -> Backend:
+    """Return the active backend for ``tool``: a plugin override, else the built-in."""
+    _load_plugins()
+    backend = _overrides.get(tool) or _builtins.get(tool)
+    if backend is None:
+        raise KeyError(f"No backend registered for {tool!r}")
+    return backend
+
+
+def list_backends() -> dict[str, Backend]:
+    """Return the active backend for every tool that has one, keyed by tool name."""
+    _load_plugins()
+    return {tool: get_backend(tool) for tool in sorted(_builtins.keys() | _overrides.keys())}
+
+
+@contextmanager
+def use_backend(backend: Backend) -> Iterator[Backend]:
+    """Temporarily make ``backend`` the active one for its tool (tests, notebooks)."""
+    _load_plugins()
+    previous = _overrides.get(backend.tool)
+    _overrides[backend.tool] = backend
+    try:
+        yield backend
+    finally:
+        if previous is None:
+            _overrides.pop(backend.tool, None)
+        else:
+            _overrides[backend.tool] = previous

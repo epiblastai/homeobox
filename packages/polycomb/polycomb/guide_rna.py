@@ -6,7 +6,8 @@ target_start, target_end, target_strand, intended_gene_name, intended_ensembl_ge
 and target_context.
 
 Public entry points:
-  - ``resolve_guide_sequences`` — BLAT alignment → Ensembl overlap, with LanceDB caching
+  - ``resolve_guide_sequences`` — runs the active backend; the built-in one is BLAT
+    alignment → Ensembl overlap, with LanceDB caching
   - ``annotate_genomic_coordinates`` — Ensembl overlap only (for pre-computed coords)
 """
 
@@ -29,6 +30,7 @@ from polycomb.resolvers import (
     ResolverContext,
     ResolverPipeline,
 )
+from polycomb.resolvers.backends import Backend, get_backend, register_builtin
 from polycomb.types import GuideRnaResolution, ResolutionReport
 
 logger = logging.getLogger(__name__)
@@ -420,6 +422,17 @@ def _save_to_cache(records: list[dict]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _blat_params(organism: str | None) -> tuple[str, str]:
+    """Return ``(assembly, species)`` for the BLAT backend, or raise for other organisms."""
+    assembly = _ASSEMBLY_MAP.get(organism)
+    species = _SPECIES_MAP.get(organism)
+    if assembly is None or species is None:
+        raise ValueError(
+            f"Unsupported organism '{organism}'. Supported: {list(_ASSEMBLY_MAP.keys())}"
+        )
+    return assembly, species
+
+
 def _uppercase_key(value: str, ctx: ResolverContext) -> str:
     """Preprocess: guides are cached and aligned by uppercase sequence."""
     return value.upper()
@@ -429,7 +442,7 @@ class GuideRnaCacheLookup:
     """Local lookup: batch read of the guide RNA cache table, keyed by sequence."""
 
     def lookup(self, keys: list[str], ctx: ResolverContext) -> dict[str, LookupHit | None]:
-        species = ctx.extras["species"]
+        _, species = _blat_params(ctx.organism)
         cached_rows = _lookup_cached(keys, species)
         logger.info("Guide RNA cache: %d/%d sequences found", len(cached_rows), len(keys))
         hits: dict[str, LookupHit | None] = {}
@@ -464,7 +477,8 @@ class BlatEnsemblFallback:
     """
 
     def try_resolve(self, key: str, original: str, ctx: ResolverContext) -> GuideRnaResolution:
-        res = _resolve_single(key, ctx.organism, ctx.extras["assembly"], ctx.extras["species"])
+        assembly, species = _blat_params(ctx.organism)
+        res = _resolve_single(key, ctx.organism, assembly, species)
         res.input_value = original
         return res
 
@@ -473,7 +487,8 @@ class GuideRnaCacheSink:
     """Write-back: persist freshly aligned guides (including misses) for reuse."""
 
     def to_record(self, result: GuideRnaResolution, ctx: ResolverContext) -> dict | None:
-        return _resolution_to_record(result, ctx.extras["species"])
+        _, species = _blat_params(ctx.organism)
+        return _resolution_to_record(result, species)
 
     def write(self, records: list[dict]) -> None:
         _save_to_cache(records)
@@ -488,6 +503,17 @@ guide_pipeline: ResolverPipeline[GuideRnaResolution] = ResolverPipeline(
     cache_sink=GuideRnaCacheSink(),
 )
 
+register_builtin(
+    Backend(
+        tool="resolve_guide_sequences",
+        pipeline=guide_pipeline,
+        description=(
+            "LanceDB cache, then UCSC BLAT alignment and Ensembl REST overlap "
+            "annotation (hg38 / mm39)."
+        ),
+    )
+)
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -497,36 +523,34 @@ guide_pipeline: ResolverPipeline[GuideRnaResolution] = ResolverPipeline(
 def resolve_guide_sequences(
     sequences: list[str],
     organism: str = "human",
+    **options,
 ) -> ResolutionReport:
     """Resolve guide RNA sequences to genomic coordinates and gene annotations.
 
-    Checks the local LanceDB cache first. Cache misses are resolved via
-    UCSC BLAT + Ensembl REST, and results are saved for future reuse.
+    The work is done by the active backend for this tool (see
+    ``polycomb.resolvers.backends``). The built-in backend checks the local
+    LanceDB cache first, resolves misses via UCSC BLAT + Ensembl REST, and saves
+    results for future reuse. An installed plugin can replace it.
 
     Parameters
     ----------
     sequences
         List of guide RNA sequences (typically 20bp DNA strings).
     organism
-        Target organism. Currently supports ``"human"`` and ``"mouse"``.
+        Target organism, e.g. ``"human"`` or ``"mouse"``. Supported organisms
+        depend on the active backend.
+    **options
+        Backend-specific options. The built-in backend accepts none; passing an
+        option the active backend does not declare raises ``TypeError``.
 
     Returns
     -------
     ResolutionReport
         One ``GuideRnaResolution`` per input sequence.
     """
-    assembly = _ASSEMBLY_MAP.get(organism)
-    species = _SPECIES_MAP.get(organism)
-    if assembly is None or species is None:
-        raise ValueError(
-            f"Unsupported organism '{organism}'. Supported: {list(_ASSEMBLY_MAP.keys())}"
-        )
-
-    return guide_pipeline.resolve(
-        sequences,
-        organism=organism,
-        extras={"assembly": assembly, "species": species},
-    )
+    backend = get_backend("resolve_guide_sequences")
+    backend.check_options(options)
+    return backend.pipeline.resolve(sequences, organism=organism, extras=options)
 
 
 def annotate_genomic_coordinates(
