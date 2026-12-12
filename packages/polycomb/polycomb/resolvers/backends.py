@@ -1,12 +1,19 @@
 """Swappable implementations ("backends") behind the public ``resolve_*`` tools.
 
-A public resolver such as ``resolve_guide_sequences`` fixes the contract: its
-arguments and the ``Resolution`` subtype in the report it returns. The
-``ResolverPipeline`` that does the work is looked up here by tool name at call
-time, so every caller (``RESOLVER_TOOLS``, skill scripts, and direct imports)
-goes through the same implementation.
+A public resolver such as ``resolve_genes`` is a contract: it fixes the
+arguments, validates them, and promises a ``ResolutionReport`` of a given
+``Resolution`` subtype with one result per input. The work is done by the
+active backend for that tool, looked up by tool name at call time, so every
+caller (``RESOLVER_TOOLS``, skill scripts, and direct imports) goes through the
+same implementation.
 
-polycomb registers its built-in pipelines. Another installed package can replace
+A backend's ``resolve`` is called with the tool's own arguments, by keyword
+except for the values: e.g. ``resolve(values, organism=..., input_type=...)``.
+It owns everything after validation, including routing inputs to different
+lookups. Backends built on a single ``ResolverPipeline`` can use
+:meth:`Backend.from_pipeline`.
+
+polycomb registers its built-in backends. Another installed package can replace
 one by exposing an entry point in the ``polycomb.backends`` group::
 
     [project.entry-points."polycomb.backends"]
@@ -15,17 +22,20 @@ one by exposing an entry point in the ``polycomb.backends`` group::
 The entry point is a zero-argument callable that returns a list of
 :class:`Backend`. Plugins are loaded once, on the first lookup. Installing the
 package activates its backends; uninstalling it restores the built-ins. Two
-plugins claiming the same tool is an error.
+plugins claiming the same tool is an error. A plugin that handles only some
+inputs can hand the rest to :func:`get_builtin`.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib.metadata import entry_points
+from typing import Any
 
 from polycomb.resolvers.pipeline import ResolverPipeline
+from polycomb.types import ResolutionReport
 
 ENTRY_POINT_GROUP = "polycomb.backends"
 BUILTIN_SOURCE = "builtin"
@@ -36,14 +46,25 @@ class Backend:
     """One implementation of a public resolver tool.
 
     ``options`` names the backend-specific keyword arguments it accepts beyond
-    the tool's own signature; they reach the pipeline as ``ctx.extras``.
+    the tool's own signature.
     """
 
     tool: str
-    pipeline: ResolverPipeline
+    resolve: Callable[..., ResolutionReport]
     description: str = ""
     options: frozenset[str] = field(default_factory=frozenset)
     source: str = BUILTIN_SOURCE
+
+    @classmethod
+    def from_pipeline(cls, tool: str, pipeline: ResolverPipeline, **kwargs: Any) -> Backend:
+        """Wrap one pipeline. ``organism`` goes to its context, other arguments to extras."""
+
+        def resolve(
+            values: list[str], *, organism: str | None = None, **extras: Any
+        ) -> ResolutionReport:
+            return pipeline.resolve(values, organism=organism, extras=extras)
+
+        return cls(tool=tool, resolve=resolve, **kwargs)
 
     def check_options(self, options: dict[str, object]) -> None:
         unknown = sorted(set(options) - self.options)
@@ -81,13 +102,7 @@ def _load_plugins() -> None:
                 f"Failed to load polycomb backend plugin {ep.name!r} ({ep.value})"
             ) from exc
         for backend in backends:
-            backend = Backend(
-                tool=backend.tool,
-                pipeline=backend.pipeline,
-                description=backend.description,
-                options=backend.options,
-                source=ep.name,
-            )
+            backend = replace(backend, source=ep.name)
             existing = _overrides.get(backend.tool)
             if existing is not None:
                 raise RuntimeError(
@@ -106,10 +121,39 @@ def get_backend(tool: str) -> Backend:
     return backend
 
 
+def get_builtin(tool: str) -> Backend:
+    """Return polycomb's own backend for ``tool``, whatever overrides it."""
+    try:
+        return _builtins[tool]
+    except KeyError as exc:
+        raise KeyError(f"No built-in backend registered for {tool!r}") from exc
+
+
 def list_backends() -> dict[str, Backend]:
     """Return the active backend for every tool that has one, keyed by tool name."""
     _load_plugins()
     return {tool: get_backend(tool) for tool in sorted(_builtins.keys() | _overrides.keys())}
+
+
+def run_backend(
+    tool: str, values: list[str], options: dict[str, Any], **arguments: Any
+) -> ResolutionReport:
+    """Call the active backend for ``tool``: what a public ``resolve_*`` does after validating.
+
+    ``arguments`` are the tool's own (validated) arguments; ``options`` are
+    backend-specific and must be declared by the backend.
+    """
+    backend = get_backend(tool)
+    backend.check_options(options)
+    report = backend.resolve(values, **arguments, **options)
+    if not isinstance(report, ResolutionReport):
+        raise TypeError(f"{tool} backend {backend.source!r} did not return a ResolutionReport")
+    if len(report.results) != len(values):
+        raise ValueError(
+            f"{tool} backend {backend.source!r} returned {len(report.results)} results "
+            f"for {len(values)} inputs"
+        )
+    return report
 
 
 @contextmanager

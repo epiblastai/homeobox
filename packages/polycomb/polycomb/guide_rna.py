@@ -30,7 +30,7 @@ from polycomb.resolvers import (
     ResolverContext,
     ResolverPipeline,
 )
-from polycomb.resolvers.backends import Backend, get_backend, register_builtin
+from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import GuideRnaResolution, ResolutionReport
 
 logger = logging.getLogger(__name__)
@@ -504,9 +504,9 @@ guide_pipeline: ResolverPipeline[GuideRnaResolution] = ResolverPipeline(
 )
 
 register_builtin(
-    Backend(
-        tool="resolve_guide_sequences",
-        pipeline=guide_pipeline,
+    Backend.from_pipeline(
+        "resolve_guide_sequences",
+        guide_pipeline,
         description=(
             "LanceDB cache, then UCSC BLAT alignment and Ensembl REST overlap "
             "annotation (hg38 / mm39)."
@@ -548,9 +548,7 @@ def resolve_guide_sequences(
     ResolutionReport
         One ``GuideRnaResolution`` per input sequence.
     """
-    backend = get_backend("resolve_guide_sequences")
-    backend.check_options(options)
-    return backend.pipeline.resolve(sequences, organism=organism, extras=options)
+    return run_backend("resolve_guide_sequences", sequences, options, organism=organism)
 
 
 def annotate_genomic_coordinates(

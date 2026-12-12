@@ -2,12 +2,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from polycomb import guide_rna, resolve_guide_sequences
+from polycomb import resolve_genes, resolve_guide_sequences, resolve_proteins
 from polycomb.registry import RESOLVER_TOOLS
 from polycomb.resolvers import backends
-from polycomb.resolvers.backends import Backend, get_backend, list_backends, use_backend
+from polycomb.resolvers.backends import (
+    Backend,
+    get_backend,
+    get_builtin,
+    list_backends,
+    use_backend,
+)
 from polycomb.resolvers.pipeline import ResolverContext, ResolverPipeline
-from polycomb.types import GuideRnaResolution
+from polycomb.types import GuideRnaResolution, Resolution, ResolutionReport
 
 TOOL = "resolve_guide_sequences"
 
@@ -32,7 +38,8 @@ class _EchoBuilder:
 def _fake_backend(options=frozenset(), source="fake") -> tuple[Backend, _EchoBuilder]:
     builder = _EchoBuilder()
     pipeline = ResolverPipeline(tool=TOOL, result_builder=builder)
-    return Backend(tool=TOOL, pipeline=pipeline, options=options, source=source), builder
+    backend = Backend.from_pipeline(TOOL, pipeline, options=options, source=source)
+    return backend, builder
 
 
 @pytest.fixture
@@ -55,7 +62,7 @@ def _entry_point(name, factory):
 def test_builtin_guide_backend_is_registered(isolated_plugins) -> None:
     backend = get_backend(TOOL)
     assert backend.source == "builtin"
-    assert backend.pipeline is guide_rna.guide_pipeline
+    assert backend is get_builtin(TOOL)
     assert TOOL in list_backends()
 
 
@@ -110,3 +117,108 @@ def test_broken_plugin_fails_loudly(isolated_plugins) -> None:
     isolated_plugins(_entry_point("broken", boom))
     with pytest.raises(RuntimeError, match="broken"):
         get_backend(TOOL)
+
+
+# ---------------------------------------------------------------------------
+# Tools beyond guide RNAs
+# ---------------------------------------------------------------------------
+
+# Registered tools that still call their pipelines directly. Remove a tool from
+# this set when it moves onto a backend.
+NOT_YET_ON_BACKENDS = {
+    "resolve_molecules",
+    "resolve_cell_types",
+    "resolve_tissues",
+    "resolve_diseases",
+    "resolve_organisms",
+    "resolve_assays",
+    "resolve_cell_lines",
+}
+
+MIGRATED = sorted(set(RESOLVER_TOOLS) - NOT_YET_ON_BACKENDS)
+DIRECT = {
+    "resolve_genes": resolve_genes,
+    "resolve_guide_sequences": resolve_guide_sequences,
+    "resolve_proteins": resolve_proteins,
+}
+
+
+class _Recorder:
+    """A backend ``resolve`` that records its arguments and echoes the inputs."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[str], dict]] = []
+
+    def __call__(self, values, **kwargs):
+        self.calls.append((list(values), kwargs))
+        results = [
+            Resolution(input_value=v, resolved_value=v, confidence=1.0, source="fake")
+            for v in values
+        ]
+        return ResolutionReport(
+            tool="fake", total=len(results), resolved=len(results), unresolved=0,
+            ambiguous=0, results=results,
+        )  # fmt: skip
+
+
+def test_every_registered_tool_has_a_builtin_backend() -> None:
+    assert set(MIGRATED) <= set(backends._builtins)
+    # Keep the pending list honest: nothing in it may already be migrated.
+    assert not NOT_YET_ON_BACKENDS & set(backends._builtins)
+    assert set(DIRECT) == set(MIGRATED)
+
+
+@pytest.mark.parametrize("tool", MIGRATED)
+def test_override_reaches_every_migrated_tool(isolated_plugins, tool) -> None:
+    recorder = _Recorder()
+    with use_backend(Backend(tool=tool, resolve=recorder, source="fake")):
+        spec = RESOLVER_TOOLS[tool]
+        via_registry = spec.fn(**{spec.values_param: ["x"]})
+        direct = DIRECT[tool](["y"])
+    assert [r.source for r in via_registry.results + direct.results] == ["fake", "fake"]
+    assert [values for values, _ in recorder.calls] == [["x"], ["y"]]
+
+
+def test_contract_arguments_reach_the_backend(isolated_plugins) -> None:
+    recorder = _Recorder()
+    with use_backend(Backend(tool="resolve_genes", resolve=recorder, source="fake")):
+        resolve_genes(["TP53"], organism="mouse", input_type="symbol")
+    assert recorder.calls == [(["TP53"], {"organism": "mouse", "input_type": "symbol"})]
+
+
+@pytest.mark.parametrize(
+    ("fn", "bad"), [(resolve_genes, "protein"), (resolve_proteins, "ensembl_id")]
+)
+def test_contract_rejects_unknown_input_type(isolated_plugins, fn, bad) -> None:
+    recorder = _Recorder()
+    tool = fn.__name__
+    with use_backend(Backend(tool=tool, resolve=recorder, source="fake")):
+        with pytest.raises(ValueError, match="input_type"):
+            fn(["x"], input_type=bad)
+    assert recorder.calls == []
+
+
+def test_backend_must_return_one_result_per_input(isolated_plugins) -> None:
+    def short(values, **kwargs):
+        return _Recorder()(values[:1])
+
+    with use_backend(Backend(tool="resolve_genes", resolve=short, source="short")):
+        with pytest.raises(ValueError, match="returned 1 results for 2 inputs"):
+            resolve_genes(["A", "B"])
+
+
+def test_plugin_can_delegate_to_builtin(isolated_plugins) -> None:
+    builtin = get_builtin("resolve_genes")
+    seen = []
+
+    def partial(values, **kwargs):
+        seen.append(values)
+        return builtin.resolve(values, **kwargs)
+
+    isolated_plugins(
+        _entry_point("partial", lambda: [Backend(tool="resolve_genes", resolve=partial)])
+    )
+    assert get_backend("resolve_genes").source == "partial"
+    assert get_builtin("resolve_genes") is builtin
+    report = resolve_genes([], organism="human")
+    assert seen == [[]] and report.total == 0

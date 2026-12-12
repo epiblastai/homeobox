@@ -32,6 +32,7 @@ from polycomb.resolvers import (
     ResolverContext,
     ResolverPipeline,
 )
+from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import GeneResolution, ResolutionReport
 
 _ENSEMBL_ID_RE = re.compile(r"^ENS[A-Z]*G\d+(\.\d+)?$")
@@ -470,32 +471,17 @@ gene_ensembl_pipeline: ResolverPipeline[GeneResolution] = ResolverPipeline(
 
 
 # ---------------------------------------------------------------------------
-# Public API
+# Built-in backend
 # ---------------------------------------------------------------------------
 
 
-def resolve_genes(
+def _builtin_resolve_genes(
     values: list[str],
+    *,
     organism: str = "human",
     input_type: Literal["symbol", "ensembl_id", "auto"] = "auto",
 ) -> ResolutionReport:
-    """Resolve gene symbols or Ensembl IDs to canonical identifiers.
-
-    Parameters
-    ----------
-    values
-        Gene symbols, Ensembl IDs, or a mix.
-    organism
-        Organism context for resolution (default ``"human"``).
-    input_type
-        ``"symbol"`` for gene symbols, ``"ensembl_id"`` for Ensembl IDs,
-        ``"auto"`` to detect per-value.
-
-    Returns
-    -------
-    ResolutionReport
-        One ``GeneResolution`` per input value.
-    """
+    """Built-in backend: route symbols and Ensembl IDs to their pipelines and merge the reports."""
     # Route each input to the symbol or Ensembl-ID lane, tracking positions so
     # the two sub-reports can be merged back into the caller's order.
     if input_type == "auto":
@@ -545,3 +531,54 @@ def resolve_genes(
         ambiguous=ambiguous_count,
         results=results,
     )
+
+
+register_builtin(
+    Backend(
+        tool="resolve_genes",
+        resolve=_builtin_resolve_genes,
+        description=(
+            "Reference DB gene aliases for symbols and the reference DB / gget for Ensembl IDs."
+        ),
+    )
+)
+
+_GENE_INPUT_TYPES = ("symbol", "ensembl_id", "auto")
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+
+def resolve_genes(
+    values: list[str],
+    organism: str = "human",
+    input_type: Literal["symbol", "ensembl_id", "auto"] = "auto",
+    **options,
+) -> ResolutionReport:
+    """Resolve gene symbols or Ensembl IDs to canonical identifiers.
+
+    The work is done by the active backend for this tool (see
+    ``polycomb.resolvers.backends``).
+
+    Parameters
+    ----------
+    values
+        Gene symbols, Ensembl IDs, or a mix.
+    organism
+        Organism context for resolution (default ``"human"``).
+    input_type
+        ``"symbol"`` for gene symbols, ``"ensembl_id"`` for Ensembl IDs,
+        ``"auto"`` to detect per-value.
+    **options
+        Backend-specific options. The built-in backend accepts none.
+
+    Returns
+    -------
+    ResolutionReport
+        One ``GeneResolution`` per input value.
+    """
+    if input_type not in _GENE_INPUT_TYPES:
+        raise ValueError(f"input_type must be one of {_GENE_INPUT_TYPES}, got {input_type!r}")
+    return run_backend("resolve_genes", values, options, organism=organism, input_type=input_type)
