@@ -75,9 +75,12 @@ from polycomb.ontologies import (
     resolve_assays,
     resolve_cell_lines,
     resolve_cell_types,
+    resolve_development_stages,
     resolve_diseases,
+    resolve_ethnicities,
     resolve_ontology_terms,
     resolve_organisms,
+    resolve_sexes,
     resolve_tissues,
 )
 from polycomb.perturbations import (
@@ -175,6 +178,9 @@ __all__ = [
     "resolve_diseases",
     "resolve_organisms",
     "resolve_assays",
+    "resolve_development_stages",
+    "resolve_ethnicities",
+    "resolve_sexes",
     # Ontology hierarchy
     "get_ontology_ancestors",
     "get_ontology_descendants",

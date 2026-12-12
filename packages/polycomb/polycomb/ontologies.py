@@ -33,6 +33,7 @@ from polycomb.resolvers import (
     ResolverContext,
     ResolverPipeline,
 )
+from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import CellLineResolution, OntologyResolution, ResolutionReport
 
 
@@ -557,6 +558,63 @@ cell_line_pipeline: ResolverPipeline[CellLineResolution] = ResolverPipeline(
 
 
 # ---------------------------------------------------------------------------
+# Built-in backends, one per entity tool
+# ---------------------------------------------------------------------------
+
+
+# One public tool per entity. Its backend is looked up by this name, so an
+# override applies whether callers use the wrapper or resolve_ontology_terms.
+ENTITY_TO_TOOL: dict[OntologyEntity, str] = {
+    OntologyEntity.CELL_TYPE: "resolve_cell_types",
+    OntologyEntity.CELL_LINE: "resolve_cell_lines",
+    OntologyEntity.TISSUE: "resolve_tissues",
+    OntologyEntity.DISEASE: "resolve_diseases",
+    OntologyEntity.ORGANISM: "resolve_organisms",
+    OntologyEntity.ASSAY: "resolve_assays",
+    OntologyEntity.DEVELOPMENT_STAGE: "resolve_development_stages",
+    OntologyEntity.ETHNICITY: "resolve_ethnicities",
+    OntologyEntity.SEX: "resolve_sexes",
+}
+
+_ENTITY_DESCRIPTIONS: dict[OntologyEntity, str] = {
+    OntologyEntity.SEX: "Hardcoded PATO sex terms.",
+    OntologyEntity.CELL_LINE: (
+        "Reference DB Cellosaurus names and synonyms, then full-text search (0.7)."
+    ),
+}
+
+
+def _register_builtin_ontology_backend(entity: OntologyEntity) -> None:
+    tool = ENTITY_TO_TOOL[entity]
+    if entity == OntologyEntity.SEX:
+        pipeline: ResolverPipeline = sex_pipeline
+    elif entity == OntologyEntity.CELL_LINE:
+        pipeline = cell_line_pipeline
+    else:
+        pipeline = ontology_term_pipeline
+
+    def resolve(values: list[str], *, organism: str | None = None) -> ResolutionReport:
+        return pipeline.resolve(values, tool=tool, organism=organism, extras={"entity": entity})
+
+    prefixes = "/".join(ENTITY_TO_PREFIXES.get(entity, []))
+    description = _ENTITY_DESCRIPTIONS.get(
+        entity, f"Reference DB {prefixes} names and synonyms, then OLS."
+    )
+    register_builtin(Backend(tool=tool, resolve=resolve, description=description))
+
+
+for _entity in OntologyEntity:
+    _register_builtin_ontology_backend(_entity)
+
+
+def _run_ontology_backend(
+    entity: OntologyEntity, values: list[str], options: dict, organism: str | None = None
+) -> ResolutionReport:
+    arguments = {"organism": organism} if organism is not None else {}
+    return run_backend(ENTITY_TO_TOOL[entity], values, options, **arguments)
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -566,10 +624,13 @@ def resolve_ontology_terms(
     entity: OntologyEntity,
     organism: str | None = None,
     min_similarity: float = 0.8,
-    *,
-    tool: str = "resolve_ontology_terms",
+    **options,
 ) -> ResolutionReport:
     """Resolve free-text values to ontology terms with CELLxGENE-compatible IDs.
+
+    Dispatches to the entity's own tool (see ``ENTITY_TO_TOOL``), whose active
+    backend does the work (see ``polycomb.resolvers.backends``). The report is
+    labelled with that tool's name.
 
     Parameters
     ----------
@@ -578,23 +639,23 @@ def resolve_ontology_terms(
     entity
         Which ontology entity to resolve against.
     organism
-        Organism context (required for development_stage, ignored for most others).
+        Organism context. Used for development_stage, ignored for other entities.
     min_similarity
         Minimum fuzzy match score (0-1) to accept a match. Currently unused
         since resolution is exact name/synonym only, kept for API compatibility.
+    **options
+        Backend-specific options. The built-in backends accept none.
 
     Returns
     -------
     ResolutionReport
-        One ``OntologyResolution`` per input value.
+        One ``OntologyResolution`` per input value (``CellLineResolution`` for
+        cell lines).
     """
-    if entity == OntologyEntity.SEX:
-        pipeline: ResolverPipeline = sex_pipeline
-    elif entity == OntologyEntity.CELL_LINE:
-        pipeline = cell_line_pipeline
-    else:
-        pipeline = ontology_term_pipeline
-    return pipeline.resolve(values, tool=tool, organism=organism, extras={"entity": entity})
+    entity = OntologyEntity(entity)
+    if entity != OntologyEntity.DEVELOPMENT_STAGE:
+        organism = None
+    return _run_ontology_backend(entity, values, options, organism=organism)
 
 
 def get_ontology_term_id(
@@ -611,38 +672,61 @@ def get_ontology_term_id(
 
 
 # ---------------------------------------------------------------------------
-# Convenience wrappers
+# Per-entity tools
 # ---------------------------------------------------------------------------
 
 
-def resolve_cell_types(values: list[str]) -> ResolutionReport:
+def resolve_cell_types(values: list[str], **options) -> ResolutionReport:
     """Resolve cell type names to Cell Ontology (CL) terms."""
-    return resolve_ontology_terms(values, OntologyEntity.CELL_TYPE, tool="resolve_cell_types")
+    return _run_ontology_backend(OntologyEntity.CELL_TYPE, values, options)
 
 
-def resolve_tissues(values: list[str]) -> ResolutionReport:
+def resolve_tissues(values: list[str], **options) -> ResolutionReport:
     """Resolve tissue names to UBERON terms."""
-    return resolve_ontology_terms(values, OntologyEntity.TISSUE, tool="resolve_tissues")
+    return _run_ontology_backend(OntologyEntity.TISSUE, values, options)
 
 
-def resolve_diseases(values: list[str]) -> ResolutionReport:
+def resolve_diseases(values: list[str], **options) -> ResolutionReport:
     """Resolve disease names to MONDO terms."""
-    return resolve_ontology_terms(values, OntologyEntity.DISEASE, tool="resolve_diseases")
+    return _run_ontology_backend(OntologyEntity.DISEASE, values, options)
 
 
-def resolve_organisms(values: list[str]) -> ResolutionReport:
+def resolve_organisms(values: list[str], **options) -> ResolutionReport:
     """Resolve organism names to NCBITaxon terms."""
-    return resolve_ontology_terms(values, OntologyEntity.ORGANISM, tool="resolve_organisms")
+    return _run_ontology_backend(OntologyEntity.ORGANISM, values, options)
 
 
-def resolve_assays(values: list[str]) -> ResolutionReport:
+def resolve_assays(values: list[str], **options) -> ResolutionReport:
     """Resolve assay names to EFO terms."""
-    return resolve_ontology_terms(values, OntologyEntity.ASSAY, tool="resolve_assays")
+    return _run_ontology_backend(OntologyEntity.ASSAY, values, options)
 
 
-def resolve_cell_lines(values: list[str]) -> ResolutionReport:
+def resolve_cell_lines(values: list[str], **options) -> ResolutionReport:
     """Resolve cell line names to Cellosaurus cell line records."""
-    return resolve_ontology_terms(values, OntologyEntity.CELL_LINE, tool="resolve_cell_lines")
+    return _run_ontology_backend(OntologyEntity.CELL_LINE, values, options)
+
+
+def resolve_development_stages(
+    values: list[str], organism: str | None = None, **options
+) -> ResolutionReport:
+    """Resolve development stages to HsapDv / MmusDv terms.
+
+    Pass ``organism``: it selects HsapDv or MmusDv. Without it both are
+    searched and wrong matches are possible.
+    """
+    return _run_ontology_backend(
+        OntologyEntity.DEVELOPMENT_STAGE, values, options, organism=organism
+    )
+
+
+def resolve_ethnicities(values: list[str], **options) -> ResolutionReport:
+    """Resolve self-reported ethnicity to HANCESTRO terms."""
+    return _run_ontology_backend(OntologyEntity.ETHNICITY, values, options)
+
+
+def resolve_sexes(values: list[str], **options) -> ResolutionReport:
+    """Resolve sex labels to PATO terms."""
+    return _run_ontology_backend(OntologyEntity.SEX, values, options)
 
 
 # ---------------------------------------------------------------------------
