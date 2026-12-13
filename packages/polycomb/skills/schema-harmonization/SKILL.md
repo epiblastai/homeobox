@@ -50,7 +50,7 @@ Every op requires `column` and `tool`. Also set provenance when you have it: `re
 2. **Dry run** — `applicator.apply(txn, dry_run=True)` (or `--dry-run` on the script) validates the ops and reports what *would* apply, mutating neither Lance nor the audit DB. Use it to check ops and provenance, especially for large or mixed transactions.
 3. **Apply** — open an applicator, apply with `allowed_columns` guardrails, check the result, close.
 
-Resolution-pass script (one resolver, one column; `--list-tools` for names like `resolve_genes`, `resolve_cell_types`):
+Resolution-pass script (one resolver, one column; `--list-tools` for names like `resolve_genes`, `resolve_cell_types`). Each resolver runs its active backend, built-in or an installed plugin; `polycomb backends` shows which, with any extra options it accepts:
 
 <!---TODO: Add a script mode to this script so that resolution fails and we raise to the user the issue. Also possible, that strict mode could be a parameter of a field declaration.-->
 ```bash

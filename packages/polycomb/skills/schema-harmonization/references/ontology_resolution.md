@@ -18,10 +18,13 @@ Nine entity types resolve across eight ontologies plus Cellosaurus. The ontologi
 | `organism` | NCBITaxon | `resolve_organisms` | script |
 | `assay` | EFO | `resolve_assays` | script |
 | `cell_line` | Cellosaurus | `resolve_cell_lines` | script |
-| `development_stage` | HsapDv / MmusDv | — (use `resolve_ontology_terms`) | custom Python |
-| `ethnicity` | HANCESTRO | — (use `resolve_ontology_terms`) | custom Python |
+| `development_stage` | HsapDv / MmusDv | `resolve_development_stages` (not registered) | custom Python |
+| `ethnicity` | HANCESTRO | `resolve_ethnicities` (not registered) | custom Python |
+| `sex` | PATO | `resolve_sexes` (not registered) | custom Python |
 
-Only the first six are registered with `apply_resolution_pass.py` (confirm with `--list-tools`). The remaining entities have no registered tool — resolve them through `resolve_ontology_terms` in a custom transaction (below).
+Only the first six are registered with `apply_resolution_pass.py` (confirm with `--list-tools`). The remaining tools are not registered with the script — call them in a custom transaction (below). `resolve_ontology_terms(values, entity, ...)` is equivalent: it dispatches to the entity's tool.
+
+Each tool runs its active backend; `polycomb backends` shows which. The match scores and cascades described here are the built-in backends'.
 
 ## Resolution Strategy
 
@@ -35,7 +38,7 @@ Each entry maps onto the single-column script exactly like gene symbols: one col
 
 - **Canonicalize in place.** The schema column holds the label; resolve raw → canonical name in the same `--column` with `--resolution-field-name resolved_value`. No CURIE column, no `_ontology_id` suffix.
 - **Organism as scientific name.** `resolve_organisms` returns the NCBITaxon canonical name (e.g. `"Homo sapiens"`, `"Mus musculus"`) — do not convert to common names.
-- **Pass `organism` for `development_stage`.** HsapDv vs MmusDv is selected by organism; without it both are searched and wrong matches are possible. The registered tools do **not** accept `organism` (their convenience wrappers take `values` only), so dev-stage resolution must go through the custom `resolve_ontology_terms(..., organism=...)` path — do not pass `--organism` to the script for ontology tools.
+- **Pass `organism` for `development_stage`.** HsapDv vs MmusDv is selected by organism; without it both are searched and wrong matches are possible. The registered tools do **not** accept `organism` (they take `values` only), so dev-stage resolution must go through the custom `resolve_development_stages(..., organism=...)` path — do not pass `--organism` to the script for ontology tools.
 - **Review fuzzy cell-line matches.** Cell lines cascade exact (1.0) → synonym (0.9) → FTS fuzzy (0.7). Fuzzy hits are applied like any other resolution but can mismatch — spot-check them before trusting the pass.
 - **Assay rarely matches EFO verbatim.** GEO assay strings (`"10x 3' v3"`, `"Smart-seq2"`) often miss EFO terms. Investigate failures and normalize near-misses with an explicit `ReplaceValue`/`SetColumn` before re-resolving, rather than accepting a low resolution rate.
 - **Don't touch control fields.** `is_negative_control` / `negative_control_type` are perturbation-level concepts owned by the perturbation resolvers — never derive them from ontology columns.
@@ -60,13 +63,12 @@ Repeat per field, swapping `--tool`/`--column` to the matching pair from the tab
 
 ## Running the custom entities (Python)
 
-`development_stage` and `ethnicity` have no registered tool. Resolve them through `resolve_ontology_terms` and drive the result with `propose_column_replacements`, passing `resolution_field_name="resolved_value"`:
+`development_stage` and `ethnicity` are not registered with the script. Resolve them with `resolve_development_stages` / `resolve_ethnicities` and drive the result with `propose_column_replacements`, passing `resolution_field_name="resolved_value"`:
 
 ```python
 import lancedb
 from polycomb import (
-    OntologyEntity,
-    resolve_ontology_terms,
+    resolve_development_stages,
     CurationApplicator,
     CurationTransaction,
     default_audit_db_path,
@@ -78,9 +80,8 @@ column = "development_stage"
 table = lancedb.connect(lance_path).open_table(table_name)
 
 distinct = list(dict.fromkeys(v for v in table.to_arrow().column(column).to_pylist() if v))
-report = resolve_ontology_terms(
+report = resolve_development_stages(
     distinct,
-    OntologyEntity.DEVELOPMENT_STAGE,
     organism="<organism>",  # selects HsapDv / MmusDv
 )
 ops = report.propose_column_replacements(
@@ -100,9 +101,9 @@ finally:
     applicator.close()
 ```
 
-`ethnicity` is identical with `OntologyEntity.ETHNICITY` and no `organism`.
+`ethnicity` is identical with `resolve_ethnicities(distinct)` and no `organism`.
 
-For an ontology with no built-in resolution tool at all — a field aligned to an ontology outside `OntologyRegistry` — `search_ols` in `polycomb.ols` queries OLS4 for matching terms and is often the quickest way to look one up. `sex`, for instance, aligns to PATO, which has no local reference table: search PATO for the raw label, then feed the chosen canonical label into explicit `ReplaceValue`/`SetColumn` ops.
+`sex` labels resolve with `resolve_sexes`, which knows only a handful of hardcoded PATO terms. For anything else in PATO, or any ontology outside `OntologyRegistry`, `search_ols` in `polycomb.ols` queries OLS4 for matching terms and is often the quickest way to look one up: search the ontology for the raw label, then feed the chosen canonical label into explicit `ReplaceValue`/`SetColumn` ops.
 
 ```python
 from polycomb.ols import search_ols

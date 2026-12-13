@@ -24,7 +24,7 @@ field to its column with repeated ``--map FIELD:COLUMN``:
         --fanout --key-column guide_sequence \\
         --map target_start:target_start --map target_end:target_end \\
         --map target_strand:target_strand --map intended_gene_name:intended_gene_name \\
-        --reason "resolve guide targets via BLAT" --organism human
+        --reason "resolve guide targets" --organism human
 
 **From schema** (``--from-schema``) — parse a homeobox schema with ``homeobox.schema``,
 look up ``OntologyAlignedField`` / ``CrossReferenceField`` markers on ``--table``,

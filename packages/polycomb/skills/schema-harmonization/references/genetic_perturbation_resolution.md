@@ -9,8 +9,8 @@ The expected input is a LanceDB URL and table name along with a target homeobox 
 A single table may mix several kinds of perturbation evidence that resolve through different tools:
 
 1. **Target gene names/symbols** — a named gene the reagent perturbs (e.g. "TP53", "BRCA1").
-2. **Guide RNA sequences** — raw CRISPR guide sequences. Aligned via BLAT to recover genomic coordinates, then annotated with the overlapping gene and target context. 20bp is the minimum for reliable BLAT resolution and generally works well, because guides are designed to match the reference genome exactly and uniquely.
-3. **Genomic coordinates** — pre-computed target regions (e.g. enhancer/promoter-targeting screens). Annotated with overlapping genes and context directly, without BLAT.
+2. **Guide RNA sequences** — raw CRISPR guide sequences. Mapped to the genome to recover genomic coordinates, then annotated with the targeted gene and target context. How depends on the active backend (`polycomb backends`): the built-in one aligns with UCSC BLAT and annotates with Ensembl, and needs about 20bp for a reliable hit; a plugin may map with bowtie and annotate from GENCODE. Guides are designed to match the reference genome exactly and uniquely, so either generally works well.
+3. **Genomic coordinates** — pre-computed target regions (e.g. enhancer/promoter-targeting screens). Annotated with overlapping genes and context directly, without alignment.
 
 Separately, a row may carry a free-text **perturbation modality** (the technique used — knockout, interference, activation, overexpression, knockdown, etc.) that needs normalizing, and a **control status** that determines whether the row has a perturbation target at all.
 
@@ -19,7 +19,7 @@ This reference is designed to guide you through the specific resolution consider
 ## Resolution Strategy
 
 1. **Resolution succeeds** (sufficient confidence, `resolved_value` is not None) → use the canonical values from the resolver result (e.g. a `GuideRnaResolution`'s coordinates and intended gene, or a `GeneResolution`'s symbol and Ensembl ID).
-2. **Resolution fails** (gene name unresolved, guide fails BLAT, coordinates overlap no gene) → keep the original value where one exists.
+2. **Resolution fails** (gene name unresolved, guide does not map, coordinates overlap no gene) → keep the original value where one exists.
 3. **Control labels → None** — non-targeting / scramble / vehicle labels become None in target fields; they inform control-status fields, not target fields.
 
 ## Rules
@@ -29,9 +29,10 @@ This reference is designed to guide you through the specific resolution consider
 - **Controls are not perturbations.** Use the control-detection helpers to identify control rows. If it's non-targeting, intergenic, or another control type their genetic target, if a field in the schema, should be null.
 - **Missing ≠ control.** A null or empty target does not imply a negative control.
 - **Don't guess required guide-level fields.** If the schema requires a guide sequence, coordinates, or strand and the data lacks them, stop and ask the user rather than fabricating values unless the user explicitly approves nulls.
-- **Deduplicate before BLAT.** Guide sequences repeat across many rows and BLAT is rate-limited — resolve the distinct set, then map results back.
+- **Deduplicate before resolving guides.** Guide sequences repeat across many rows and every backend calls an external service (BLAT is rate-limited to 1/s) — resolve the distinct set, then map results back.
 - **Ambiguity → ask.** If delimiters, control labels, or join keys are ambiguous, ask the user instead of guessing.
-- **BLAT is the assembly-safe source for coordinates.** A reagent ID often encodes a position, but in the design assembly (commonly hg19) — putting those numbers in a GRCh38 schema is silently wrong. Re-resolving guides via BLAT lands every field in one assembly. Only parse coordinates out of identifiers once you have confirmed the assembly matches the schema.
+- **Guide resolution is the assembly-safe source for coordinates.** A reagent ID often encodes a position, but in the design assembly (commonly hg19) — putting those numbers in a GRCh38 schema is silently wrong. Re-resolving the guides lands every field in one assembly, reported in each result's `assembly`. Only parse coordinates out of identifiers once you have confirmed the assembly matches the schema.
+- **Check the guide backend's options.** `polycomb backends` lists what the active backend accepts, passed as extra keyword arguments to `resolve_guide_sequences`. The bowtie plugin, for example, takes `assembly` (the build the library was designed against; results are always in the latest build) and `trim_appended_g` (retry guides stored with a 5' G the genome lacks). The built-in backend accepts none.
 - **Keep authoritative existing annotation.** When a library already annotates design intent (e.g. `intended_gene_name`/`intended_ensembl_gene_id`), prefer it over re-derivation — genomic overlap from `resolve_guide_sequences` is a re-derivation, the library column is the intent — and only resolve the fields the data lacks.
 - **Leftover raw columns are dropped at finalization.** Raw QC and reagent-pair columns that map to no schema field are removed by `DropColumn` in the finalization step, not during resolution.
 
@@ -60,24 +61,24 @@ from polycomb.types import GeneResolution, GuideRnaResolution, ResolutionReport
 | Tool | Input | What it finds (resolver result fields) | Use it to fill |
 |------|-------|-----------------------------------------|----------------|
 | `resolve_genes(values, organism="human", input_type="auto")` | Gene symbols or Ensembl IDs | canonical `symbol`, `ensembl_gene_id`, `organism`, `ncbi_gene_id` | any field holding a **named target gene** |
-| `resolve_guide_sequences(sequences, organism="human")` | Guide RNA sequences (≥20bp) | `chromosome`, `target_start`, `target_end`, `target_strand`, `intended_gene_name`, `intended_ensembl_gene_id`, `target_context`, `assembly`, `blat_pct_match` | **genomic location**, **strand**, **targeted gene**, or **target context** fields, derived from raw guides via BLAT |
-| `annotate_genomic_coordinates(coordinates, organism="human")` | Dicts of `chromosome`/`start`/`end`/(`strand`) | same `GuideRnaResolution` fields, **without BLAT** | the same fields when coordinates are **already known** and only gene-overlap/context annotation is needed |
+| `resolve_guide_sequences(sequences, organism="human")` | Guide RNA sequences (≥20bp) | `chromosome`, `target_start`, `target_end`, `target_strand`, `intended_gene_name`, `intended_ensembl_gene_id`, `target_context`, `assembly`, `blat_pct_match` | **genomic location**, **strand**, **targeted gene**, or **target context** fields, derived from raw guides by the active backend |
+| `annotate_genomic_coordinates(coordinates, organism="human")` | Dicts of `chromosome`/`start`/`end`/(`strand`) | same `GuideRnaResolution` fields, **without alignment** (always Ensembl REST) | the same fields when coordinates are **already known** and only gene-overlap/context annotation is needed |
 
 Each returns a `ResolutionReport` (`total`, `resolved`, `unresolved`, `ambiguous`, `results`), with one `Resolution` per input value.
 
-**Only `resolve_genes` and `resolve_guide_sequences` are registered with `apply_resolution_pass.py`.** `annotate_genomic_coordinates` is a custom Python step.
+**Only `resolve_genes` and `resolve_guide_sequences` are registered with `apply_resolution_pass.py`.** `annotate_genomic_coordinates` is a custom Python step, and has no swappable backend.
 
-**Applying resolver output — the single-field caveat.** `resolve_genes` maps cleanly onto the script: one canonical field, one `--resolution-field-name`, one `ReplaceValue` pass. Guide and coordinate resolution instead produce **many correlated fields from one expensive, rate-limited call**, so driving the single-column script once per field would re-run BLAT each time. Use **fan-out** instead — resolve the distinct guides once and write every field in a single keyed `MergeColumns` merge, either via the script's `--fanout` mode or `ResolutionReport.propose_keyed_columns` in a custom transaction.
+**Applying resolver output — the single-field caveat.** `resolve_genes` maps cleanly onto the script: one canonical field, one `--resolution-field-name`, one `ReplaceValue` pass. Guide and coordinate resolution instead produce **many correlated fields from one expensive, rate-limited call**, so driving the single-column script once per field would re-run the resolution each time. Use **fan-out** instead — resolve the distinct guides once and write every field in a single keyed `MergeColumns` merge, either via the script's `--fanout` mode or `ResolutionReport.propose_keyed_columns` in a custom transaction.
 
 ```python
-# Resolve by guide RNA sequence — dedupe first, BLAT is rate-limited
+# Resolve by guide RNA sequence — dedupe first, each call goes to an external service
 guides = raw_df["<guide_col>"].dropna().unique().tolist()
 report = resolve_guide_sequences(guides, organism="human")
 print(f"Resolved: {report.resolved}/{report.total}, Ambiguous: {report.ambiguous}")
 ```
 
 ```python
-# Annotate pre-computed coordinates — skips BLAT
+# Annotate pre-computed coordinates — skips alignment
 coordinates = [
     {
         "chromosome": row["<chr_col>"],
@@ -105,7 +106,7 @@ These take plain values and return plain values — use them inside `SetColumn`/
 
 ### Chromosome naming conversion
 
-BLAT and `GuideRnaResolution` return **UCSC** chromosome names (e.g. `chr1`). A target schema may expect a different representation (bare `1`, a GenBank or RefSeq accession). Convert with `get_assembly_report()` rather than hardcoding mappings, and check the target schema's docstring/comment for the expected convention:
+`GuideRnaResolution` returns **UCSC**-style chromosome names (e.g. `chr1`) for primary chromosomes. A target schema may expect a different representation (bare `1`, a GenBank or RefSeq accession). Convert with `get_assembly_report()` rather than hardcoding mappings, and check the target schema's docstring/comment for the expected convention:
 
 ```python
 report = get_assembly_report("human", "GRCh38")

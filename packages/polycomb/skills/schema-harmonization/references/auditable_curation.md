@@ -106,6 +106,6 @@ python skills/schema-harmonization/scripts/apply_resolution_pass.py \
   --key-column guide_sequence \
   --map target_start:target_start --map target_end:target_end \
   --map target_strand:target_strand --map target_context:target_context \
-  --reason "resolve guide targets via BLAT" --organism human \
+  --reason "resolve guide targets" --organism human \
   --dry-run
 ```

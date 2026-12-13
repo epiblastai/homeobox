@@ -30,6 +30,7 @@ from polycomb.resolvers import (
     ResolverContext,
     ResolverPipeline,
 )
+from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import ProteinResolution, ResolutionReport
 
 _ENSEMBL_PROTEIN_INPUT_RE = re.compile(r"^ENS[A-Z]*[GTP]\d+(\.\d+)?$")
@@ -355,32 +356,17 @@ protein_accession_pipeline: ResolverPipeline[ProteinResolution] = ResolverPipeli
 
 
 # ---------------------------------------------------------------------------
-# Public API
+# Built-in backend
 # ---------------------------------------------------------------------------
 
 
-def resolve_proteins(
+def _builtin_resolve_proteins(
     values: list[str],
+    *,
     organism: str = "human",
     input_type: Literal["name", "accession", "auto"] = "auto",
 ) -> ResolutionReport:
-    """Resolve protein names or UniProt accessions to canonical UniProt IDs.
-
-    Parameters
-    ----------
-    values
-        Protein names, gene names, UniProt accessions, or a mix.
-    organism
-        Organism context for resolution (default ``"human"``).
-    input_type
-        ``"name"`` for protein/gene names, ``"accession"`` for UniProt
-        accessions, ``"auto"`` to detect per-value.
-
-    Returns
-    -------
-    ResolutionReport
-        One ``ProteinResolution`` per input value.
-    """
+    """Built-in backend: route names and accessions to their pipelines and merge the reports."""
     # Route each input to the name or accession lane, tracking positions so the
     # two sub-reports can be merged back into the caller's order. The lanes read
     # different tables: names go through protein_aliases, accessions straight to
@@ -433,4 +419,58 @@ def resolve_proteins(
         unresolved=len(values) - resolved_count,
         ambiguous=ambiguous_count,
         results=results,
+    )
+
+
+register_builtin(
+    Backend(
+        tool="resolve_proteins",
+        resolve=_builtin_resolve_proteins,
+        description=(
+            "Names: reference DB protein aliases, then gget.info. "
+            "UniProt accessions: reference DB proteins table only."
+        ),
+    )
+)
+
+_PROTEIN_INPUT_TYPES = ("name", "accession", "auto")
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+
+def resolve_proteins(
+    values: list[str],
+    organism: str = "human",
+    input_type: Literal["name", "accession", "auto"] = "auto",
+    **options,
+) -> ResolutionReport:
+    """Resolve protein names or UniProt accessions to canonical UniProt IDs.
+
+    The work is done by the active backend for this tool (see
+    ``polycomb.resolvers.backends``).
+
+    Parameters
+    ----------
+    values
+        Protein names, gene names, UniProt accessions, or a mix.
+    organism
+        Organism context for resolution (default ``"human"``).
+    input_type
+        ``"name"`` for protein/gene names, ``"accession"`` for UniProt
+        accessions, ``"auto"`` to detect per-value.
+    **options
+        Backend-specific options. The built-in backend accepts none.
+
+    Returns
+    -------
+    ResolutionReport
+        One ``ProteinResolution`` per input value.
+    """
+    if input_type not in _PROTEIN_INPUT_TYPES:
+        raise ValueError(f"input_type must be one of {_PROTEIN_INPUT_TYPES}, got {input_type!r}")
+    return run_backend(
+        "resolve_proteins", values, options, organism=organism, input_type=input_type
     )

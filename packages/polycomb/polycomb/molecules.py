@@ -30,6 +30,7 @@ from polycomb.resolvers import (
     ResolverContext,
     ResolverPipeline,
 )
+from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import MoleculeResolution, ResolutionReport
 
 # Salt suffixes to strip from compound names
@@ -511,11 +512,34 @@ _PIPELINES_BY_INPUT_TYPE = {
 # ---------------------------------------------------------------------------
 
 
+def _builtin_resolve_molecules(
+    values: list[str], *, input_type: Literal["name", "smiles", "cid"] = "name"
+) -> ResolutionReport:
+    """Built-in backend: the reference DB and PubChem/ChEMBL lane for ``input_type``."""
+    return _PIPELINES_BY_INPUT_TYPE[input_type].resolve(values)
+
+
+register_builtin(
+    Backend(
+        tool="resolve_molecules",
+        resolve=_builtin_resolve_molecules,
+        description=(
+            "Names: known controls, reference DB compound synonyms, then PubChem "
+            "and ChEMBL. SMILES: RDKit canonicalization and PubChem. CIDs: PubChem."
+        ),
+    )
+)
+
+
 def resolve_molecules(
     values: list[str],
     input_type: Literal["name", "smiles", "cid"] = "name",
+    **options,
 ) -> ResolutionReport:
     """Resolve small molecule identifiers to canonical structures.
+
+    The work is done by the active backend for this tool (see
+    ``polycomb.resolvers.backends``).
 
     Parameters
     ----------
@@ -523,11 +547,16 @@ def resolve_molecules(
         Compound names, SMILES strings, or PubChem CID strings.
     input_type
         Type of input: ``"name"``, ``"smiles"``, or ``"cid"``.
+    **options
+        Backend-specific options. The built-in backend accepts none.
 
     Returns
     -------
     ResolutionReport
         One ``MoleculeResolution`` per input value.
     """
-    pipeline = _PIPELINES_BY_INPUT_TYPE[input_type]
-    return pipeline.resolve(values)
+    if input_type not in _PIPELINES_BY_INPUT_TYPE:
+        raise ValueError(
+            f"input_type must be one of {tuple(_PIPELINES_BY_INPUT_TYPE)}, got {input_type!r}"
+        )
+    return run_backend("resolve_molecules", values, options, input_type=input_type)

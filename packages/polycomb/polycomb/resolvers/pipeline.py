@@ -6,8 +6,9 @@ disambiguate/build → enrich → fallback → cache write → re-expand → rep
 Stages are optional; the pipeline supplies no-op defaults, so a cache-only
 resolver omits ``fallbacks``/``cache_sink`` rather than branching internally.
 
-See ``specs/resolver-framework.md`` for the design. The first resolver migrated
-onto it is ``resolve_guide_sequences`` (see ``polycomb.guide_rna``).
+See ``specs/resolver-framework.md`` for the design. Every built-in backend is
+built from these pipelines; a plugin backend may use them or not (see
+``polycomb.resolvers.backends``).
 """
 
 from __future__ import annotations
