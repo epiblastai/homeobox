@@ -4,9 +4,27 @@ Harmonization repeatedly needs to turn messy, free-text values into canonical id
 
 Resolvers never mutate your tables. They return a `ResolutionReport`; the [curation](curation.md) layer is what applies the resulting changes under audit.
 
+## Contracts and backends
+
+Each public `resolve_*` function is a **contract**: it fixes the arguments, validates them (an unknown `input_type` raises `ValueError`), and promises a `ResolutionReport` with one result of the tool's `Resolution` subtype per input. The work is done by the tool's active **backend**, looked up by tool name when the function is called (`polycomb.resolvers.backends`). Every caller — `RESOLVER_TOOLS`, `apply_resolution_pass.py`, and direct imports — goes through the same backend.
+
+polycomb registers a **built-in** backend for every tool; those are the pipelines described below. An installed package can replace any of them by exposing an entry point in the `polycomb.backends` group:
+
+```toml
+[project.entry-points."polycomb.backends"]
+bowtie = "my_package.polycomb_plugin:backends"
+```
+
+The entry point is a zero-argument function returning a list of `Backend`s. A `Backend` names its `tool`, supplies a `resolve` function that receives the tool's own arguments (`resolve(values, organism=..., input_type=...)`), and declares any backend-specific `options` callers may pass as extra keyword arguments. `Backend.from_pipeline(tool, pipeline)` wraps a single `ResolverPipeline`; a backend that handles only some inputs can hand the rest to `get_builtin(tool)`.
+
+- **Installing activates it.** Plugins load on the first resolver call. Uninstalling restores the built-ins. Two plugins claiming one tool, or a plugin that fails to import, raise an error rather than silently falling back.
+- **Checked results.** A backend must return one result per input; passing an option the active backend does not declare raises `TypeError`.
+- **See what is active** with `polycomb backends` (`--json` for machine-readable output): every tool, its source (`builtin` or the plugin's entry-point name), description, and accepted options.
+- **Same output, different evidence.** A plugin returns the same result fields, but confidence, `source` values and which inputs resolve can differ from the built-in. The ontology hierarchy helpers (`get_ontology_ancestors` and friends) always read the reference DB, so a backend built on a different ontology release can disagree with them.
+
 ## The pipeline
 
-`ResolverPipeline` composes a fixed sequence of stages. Each public entrypoint (`resolve_genes`, `resolve_cell_types`, …) is a thin wrapper that wires up the stages appropriate to its entity and calls `resolve(values, ...)`. A request flows through:
+`ResolverPipeline` composes a fixed sequence of stages. Each built-in backend wires up the stages appropriate to its entity (some route inputs to several pipelines, e.g. gene symbols vs. Ensembl IDs) and calls `resolve(values, ...)`. A request flows through:
 
 1. **Preprocess** — normalize each input value (case, whitespace, simple cleanup) into a lookup key.
 2. **Deduplicate** — collapse duplicate keys, keeping a map back to the caller's original strings and order.
@@ -42,28 +60,30 @@ The `guide_rnas` table is a true **read-write cache**, including a negative cach
 
 ## Fallback APIs
 
-When a value misses the local cache, resolvers cascade to external services in a defined order, then cache the result. Calls are wrapped by `polycomb._rate_limit` (a per-endpoint token bucket with exponential-backoff retry on HTTP 429/503):
+When a value misses the local cache, the built-in backends cascade to external services in a defined order, then cache the result. Calls are wrapped by `polycomb._rate_limit` (a per-endpoint token bucket with exponential-backoff retry on HTTP 429/503):
 
 | Entity | Local source | Fallback order |
 |--------|-------------|----------------|
-| Genes | `genomic_features` / aliases | *(none — local only)* |
-| Proteins | `proteins` / aliases | *(none — local only)* |
+| Genes (symbol) | `genomic_feature_aliases` | Ensembl via `gget.search` |
+| Genes (Ensembl ID) | `genomic_features` | `gget.info` |
+| Proteins (name) | `protein_aliases` | `gget.info` |
+| Proteins (accession) | `proteins` | *(none — local only)* |
 | Molecules (name) | `compound_synonyms` | PubChem → ChEMBL |
 | Molecules (smiles/cid) | — | RDKit canonicalize → PubChem |
 | Guide RNAs | `guide_rnas` cache | UCSC BLAT → Ensembl overlap annotation |
 | Cell lines | `cell_lines` / synonyms | LanceDB full-text search |
-| Ontology terms | `ontology_terms` indices | *(in-memory fuzzy match)* |
+| Ontology terms | `ontology_terms` indices | OLS |
 
 Default rate limits are set per endpoint (e.g. PubChem 5/s, Ensembl 15/s, UniProt 10/s, mygene 10/s, OLS 10/s, NCBI 3/s, UCSC BLAT 1/s). External libraries used include `pubchempy`, `gget` (BLAT), `mygene`, and REST calls to Ensembl, ChEMBL, OLS, and Cellosaurus.
 
 ## Resolver entrypoints
 
-Each function takes a `list[str]` of values and returns a `ResolutionReport`:
+Each function takes a `list[str]` of values and returns a `ResolutionReport`. All of them also accept backend-specific keyword options; the built-ins accept none. The notes describe the built-in backends:
 
 | Function | Resolves to | Notes |
 |----------|-------------|-------|
 | `resolve_genes(values, organism="human", input_type="auto")` | Ensembl gene ID (+ symbol, NCBI ID) | `input_type` routes symbol vs. Ensembl-ID lanes; `auto` detects per value. |
-| `resolve_proteins(values, organism="human")` | UniProt ID (+ name, gene, sequence) | Alias lookup with metadata enrichment. |
+| `resolve_proteins(values, organism="human", input_type="auto")` | UniProt ID (+ name, gene, sequence) | `input_type` routes name vs. UniProt-accession lanes; `auto` detects per value. |
 | `resolve_molecules(values, input_type="name")` | PubChem CID (+ SMILES, InChIKey, …) | `input_type` is `name`, `smiles`, or `cid`. |
 | `resolve_guide_sequences(sequences, organism="human")` | Genomic coordinates + intended gene | BLAT + Ensembl overlap, cached in `guide_rnas`. |
 | `resolve_cell_types(values)` | `CL:` term | |
@@ -72,8 +92,11 @@ Each function takes a `list[str]` of values and returns a `ResolutionReport`:
 | `resolve_organisms(values)` | `NCBITaxon:` term | |
 | `resolve_assays(values)` | `EFO:` term | |
 | `resolve_cell_lines(values)` | Cellosaurus ID (+ species, disease, …) | |
+| `resolve_development_stages(values, organism=None)` | `HsapDv:` / `MmusDv:` term | Pass `organism` to pick the ontology. |
+| `resolve_ethnicities(values)` | `HANCESTRO:` term | |
+| `resolve_sexes(values)` | `PATO:` term | Hardcoded terms. |
 
-The ontology entrypoints are wrappers over a shared `resolve_ontology_terms(values, entity, ...)` that dispatches on the entity type.
+There is one tool per `OntologyEntity` (`ENTITY_TO_TOOL`). `resolve_ontology_terms(values, entity, organism=None)` dispatches to the entity's tool, so an override of e.g. `resolve_cell_types` applies however the entity is resolved, and its report is labelled with that tool's name. `organism` only reaches development-stage backends.
 
 ## Registries
 
@@ -82,6 +105,6 @@ The ontology entrypoints are wrappers over a shared `resolve_ontology_terms(valu
 - **`OntologyRegistry`** — ontology prefixes that share the unified `ontology_terms` table: `CL` (cell types), `UBERON` (tissues), `MONDO` (diseases), `NCBITaxon` (organisms), `EFO` (assays), `HANCESTRO` (ancestry), `HsapDv`/`MmusDv` (developmental stage).
 - **`CrossReferenceDbRegistry`** — external identifier authorities: `ENSEMBL`, `GENCODE`, `NCBI Gene`, `UniProt`, `PubChem`, `Cellosaurus`, `ChEMBL`, `InChI`, plus reference-only ones (`DOI`, `PubMed`, `GenBank`, `RefSeq`, …) that have no resolver.
 
-These map a schema field's declared authority to the right resolution behavior. `ONTOLOGY_BINDINGS` and `CROSSREF_BINDINGS` associate each registry value with a `ResolverBinding` — which resolver `tool` to call, which result field holds the identifier, extra resolver kwargs (e.g. `input_type="ensembl_id"` for `ENSEMBL`), whether organism context is required, and the resolution `mode` (`single` for automatic one-column passes, `custom` for manual handling, `none` for authorities with no resolver). `RESOLVER_TOOLS` is the registry of callable resolver functions keyed by name.
+These map a schema field's declared authority to the right resolution behavior. `ONTOLOGY_BINDINGS` and `CROSSREF_BINDINGS` associate each registry value with a `ResolverBinding` — which resolver `tool` to call, which result field holds the identifier, extra resolver kwargs (e.g. `input_type="ensembl_id"` for `ENSEMBL`), whether organism context is required, and the resolution `mode` (`single` for automatic one-column passes, `custom` for manual handling, `none` for authorities with no resolver). `RESOLVER_TOOLS` is the registry of callable resolver functions (the contracts above) keyed by name; `resolve_development_stages`, `resolve_ethnicities` and `resolve_sexes` are not registered yet, so their authorities stay `custom`.
 
 This binding is what lets harmonization auto-discover resolvable fields from a schema: the `apply_resolution_pass.py --from-schema` mode reads a table's `OntologyAlignedField` / `CrossReferenceField` markers, looks up each field's authority in these bindings, and runs the bound resolver — one pass per resolvable field. See [Curation](curation.md) for how the resulting resolutions become audited table mutations.

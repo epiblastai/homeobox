@@ -524,8 +524,8 @@ register_builtin(
         tool="resolve_molecules",
         resolve=_builtin_resolve_molecules,
         description=(
-            "Reference DB compound synonyms, then PubChem and ChEMBL for names; "
-            "PubChem for SMILES and CIDs."
+            "Names: known controls, reference DB compound synonyms, then PubChem "
+            "and ChEMBL. SMILES: RDKit canonicalization and PubChem. CIDs: PubChem."
         ),
     )
 )

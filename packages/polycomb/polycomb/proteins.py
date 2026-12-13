@@ -427,8 +427,8 @@ register_builtin(
         tool="resolve_proteins",
         resolve=_builtin_resolve_proteins,
         description=(
-            "Reference DB protein aliases for names and the proteins table / gget "
-            "for UniProt accessions."
+            "Names: reference DB protein aliases, then gget.info. "
+            "UniProt accessions: reference DB proteins table only."
         ),
     )
 )

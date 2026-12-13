@@ -122,7 +122,7 @@ op = report.propose_keyed_columns(
         "target_strand": "target_strand",
         "intended_gene_name": "intended_gene_name",
     },
-    reason="resolve guide targets via BLAT",
+    reason="resolve guide targets",
 )
 ```
 

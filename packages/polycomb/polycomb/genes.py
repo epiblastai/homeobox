@@ -538,7 +538,8 @@ register_builtin(
         tool="resolve_genes",
         resolve=_builtin_resolve_genes,
         description=(
-            "Reference DB gene aliases for symbols and the reference DB / gget for Ensembl IDs."
+            "Symbols: reference DB gene aliases, then Ensembl via gget.search. "
+            "Ensembl IDs: reference DB features table, then gget.info."
         ),
     )
 )
