@@ -2,32 +2,22 @@
 
 The tables are built monthly from Ensembl and UniProt Swiss-Prot by
 ``build_apps/ensembl`` and published to the Hugging Face dataset
-``epiblastai/polycomb-ensembl``. They are read in place over ``hf://``: nothing
-is downloaded up front and nothing is written back.
-
-Three tables, written together by one build (a "snapshot"):
-
-- ``ensembl_gene_aliases``: one row per (organism, alias, Ensembl gene).
-- ``uniprot_protein_aliases``: one row per (organism, alias, UniProt accession).
-- ``uniprot_proteins``: one row per accession, with its sequence.
-
-``alias`` is lowercased. Each build tags its version of every table with the
-snapshot name (e.g. ``ensembl-116_uniprot-2026_04``), so a caller can pin all
-three to one build with the ``snapshot`` option. Default: the latest build.
+``epiblastai/polycomb-ensembl``, read in place over ``hf://`` (see
+``build_apps/ensembl/tables.py`` for their columns). Every build tags each
+table with its snapshot name (e.g. ``ensembl-116_uniprot-2026_04``), which the
+``snapshot`` option pins. Default: the latest build.
 
 Configuration, from the environment:
 
-- ``POLYCOMB_ENSEMBL_DB``: the LanceDB URI holding the tables. Default:
-  ``hf://datasets/epiblastai/polycomb-ensembl``. A local directory (e.g. a
-  ``huggingface-cli download`` of the dataset) works too.
+- ``POLYCOMB_ENSEMBL_DB``: the LanceDB URI holding the tables, e.g. a local
+  download of the dataset. Default: ``hf://datasets/epiblastai/polycomb-ensembl``.
 - ``POLYCOMB_ENSEMBL_DB_STORAGE_OPTIONS``: optional JSON object-store options.
 - ``HF_TOKEN``: optional; Hugging Face rate-limits anonymous reads harder.
 
-Each input resolves with one query per 500 distinct inputs. Matching is exact
-and case-insensitive. Among the matches, an Ensembl ID, symbol, accession or
+Matching is exact and case-insensitive. An Ensembl ID, symbol, accession or
 recommended name outranks a synonym. Confidence: 1.0 for one best match by a
 primary name, 0.9 for one best match by a synonym, 0.7 when several targets tie
-for best (each is listed in ``alternatives``).
+for best (the others are listed in ``alternatives``).
 """
 
 from __future__ import annotations
@@ -37,12 +27,18 @@ import json
 import os
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable
-from typing import Any
+from collections.abc import Callable
 
 import lancedb
+from homeobox.util import sql_escape
 
-from polycomb.types import GeneResolution, ProteinResolution, Resolution, ResolutionReport
+from polycomb.resolvers.pipeline import (
+    Disambiguation,
+    LookupHit,
+    ResolverContext,
+    ResolverPipeline,
+)
+from polycomb.types import GeneResolution, ProteinResolution, ResolutionReport
 
 URI_VAR = "POLYCOMB_ENSEMBL_DB"
 STORAGE_OPTIONS_VAR = "POLYCOMB_ENSEMBL_DB_STORAGE_OPTIONS"
@@ -67,13 +63,8 @@ PROTEIN_ALIAS_TIERS = {
     "orf_name": 1,
 }
 
-GENES_TOOL = "resolve_genes"
-PROTEINS_TOOL = "resolve_proteins"
 _CHUNK = 500
-
-_ORGANISM_NAMES = {
-    name: scientific for scientific, common in ORGANISMS.items() for name in (scientific, common)
-}
+_ORGANISM_NAMES = {name: sci for sci, common in ORGANISMS.items() for name in (sci, common)}
 # Version suffixes: ENSG00000141510.17, and UniProt isoforms such as P04637-2.
 _ENSEMBL_ID = re.compile(r"^(ENS[A-Z]*[GTP]\d{11})(?:\.\d+)?$", re.IGNORECASE)
 _ENSEMBL_GENE_ID = re.compile(r"^ENS[A-Z]*G\d{11}(?:\.\d+)?$", re.IGNORECASE)
@@ -82,17 +73,12 @@ _UNIPROT_ISOFORM = re.compile(
     re.IGNORECASE,
 )
 
-_GENE_LANES = {
-    "symbol": frozenset({"symbol", "synonym"}),
-    "ensembl_id": frozenset({"ensembl_gene_id"}),
-}
+# The alias types each ``input_type`` may match.
+_GENE_LANES = {"symbol": {"symbol", "synonym"}, "ensembl_id": {"ensembl_gene_id"}}
 _PROTEIN_LANES = {
-    "accession": frozenset(
-        {"accession", *(t for t in PROTEIN_ALIAS_TIERS if t.startswith("ensembl_"))}
-    ),
-    "name": frozenset(
-        t for t in PROTEIN_ALIAS_TIERS if t != "accession" and not t.startswith("ensembl_")
-    ),
+    "accession": {"accession", *(t for t in PROTEIN_ALIAS_TIERS if t.startswith("ensembl_"))},
+    "name": {t for t in PROTEIN_ALIAS_TIERS if t != "accession" and not t.startswith("ensembl_")},
+    "auto": set(PROTEIN_ALIAS_TIERS),
 }
 
 
@@ -103,248 +89,256 @@ def scientific_name(organism: str | None) -> str | None:
     return _ORGANISM_NAMES.get(organism.strip().lower().replace(" ", "_"))
 
 
-def _key(value: str, *, isoforms: bool = False) -> str:
-    """Lowercased lookup key, without an Ensembl version suffix and, with
-    ``isoforms``, without a UniProt isoform suffix."""
-    value = value.strip()
-    for pattern in (_ENSEMBL_ID, _UNIPROT_ISOFORM) if isoforms else (_ENSEMBL_ID,):
-        if match := pattern.match(value):
-            value = match.group(1)
-    return value.lower()
-
-
-def _sql_string(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
 @functools.cache
 def _connect(uri: str, storage_options: str | None) -> lancedb.DBConnection:
     options = json.loads(storage_options) if storage_options else None
     return lancedb.connect(uri, storage_options=options)
 
 
-def _db() -> lancedb.DBConnection:
-    # Keyed on the values, so changing the environment opens a new connection.
-    uri = os.environ.get(URI_VAR) or DEFAULT_URI
-    return _connect(uri, os.environ.get(STORAGE_OPTIONS_VAR) or None)
-
-
 def _open(name: str, snapshot: str | None):
-    table = _db().open_table(name)
+    # Keyed on the environment's values, so changing them opens a new connection.
+    db = _connect(
+        os.environ.get(URI_VAR) or DEFAULT_URI, os.environ.get(STORAGE_OPTIONS_VAR) or None
+    )
+    table = db.open_table(name)
     if snapshot is not None:
         table.checkout(snapshot)
     return table
 
 
-def _table_snapshot(table) -> str | None:
-    value = (table.schema.metadata or {}).get(b"snapshot")
-    return value.decode() if value else None
+# ---------------------------------------------------------------------------
+# Pipeline stages
+# ---------------------------------------------------------------------------
 
 
-def _query(table, column: str, keys: Iterable[str], organism: str) -> list[dict[str, Any]]:
-    keys = sorted(set(keys))
-    rows: list[dict[str, Any]] = []
-    for i in range(0, len(keys), _CHUNK):
-        in_list = ", ".join(_sql_string(k) for k in keys[i : i + _CHUNK])
-        rows += (
-            table.search()
-            .where(
-                f"{column} IN ({in_list}) AND organism = {_sql_string(organism)}", prefilter=True
+def _gene_key(value: str, ctx: ResolverContext) -> str:
+    value = value.strip()
+    if match := _ENSEMBL_ID.match(value):
+        value = match.group(1)
+    return value.lower()
+
+
+def _protein_key(value: str, ctx: ResolverContext) -> str:
+    value = _gene_key(value, ctx)
+    if match := _UNIPROT_ISOFORM.match(value):
+        value = match.group(1)
+    return value
+
+
+class TableLookup:
+    """Every row of ``ctx.extras[table]`` whose ``column`` equals a key, for the organism."""
+
+    def __init__(self, table: str, column: str) -> None:
+        self.table = table
+        self.column = column
+
+    def lookup(self, keys: list[str], ctx: ResolverContext) -> dict[str, LookupHit | None]:
+        if not keys:
+            return {}
+        table = ctx.extras[self.table]
+        organism = sql_escape(ctx.extras["scientific_name"])
+        rows: dict[str, list[dict]] = defaultdict(list)
+        for i in range(0, len(keys), _CHUNK):
+            in_list = ", ".join(f"'{sql_escape(k)}'" for k in keys[i : i + _CHUNK])
+            query = table.search().where(
+                f"{self.column} IN ({in_list}) AND organism = '{organism}'", prefilter=True
             )
-            .limit(None)
-            .to_arrow()
-            .to_pylist()
-        )
-    return rows
+            for row in query.limit(None).to_arrow().to_pylist():
+                rows[row[self.column]].append(row)
+        return {
+            k: LookupHit(key=k, candidates=rows[k], source="ensembl_tables") if k in rows else None
+            for k in keys
+        }
 
 
-def _pick(
-    rows: list[dict[str, Any]], id_column: str, tiers: dict[str, int], rank: Callable
-) -> tuple[dict[str, Any], float, list[str]]:
-    """The best row, its confidence and the other targets, best first.
+class TieredAliasDisambiguator:
+    """Pick the target of the best alias type among the rows allowed for the input.
 
-    ``rank`` orders the targets within a tier (lower is better).
+    ``rank`` orders targets within a tier (lower is better). Rows off the primary
+    assembly (gene copies on haplotypes and patches) count only when nothing else
+    matches.
     """
-    best_rows: dict[str, dict[str, Any]] = {}
-    for row in rows:  # one row per target: its best alias match
-        current = best_rows.get(row[id_column])
-        if current is None or tiers[row["alias_type"]] < tiers[current["alias_type"]]:
-            best_rows[row[id_column]] = row
-    ranked = sorted(
-        best_rows.values(),
-        key=lambda r: (tiers[r["alias_type"]], *rank(r), r[id_column]),
-    )
-    best = ranked[0]
-    best_tier = tiers[best["alias_type"]]
-    tied = sum(1 for r in ranked if tiers[r["alias_type"]] == best_tier)
-    if tied > 1:
-        confidence = 0.7
-    else:
-        confidence = 1.0 if best_tier == 0 else 0.9
-    return best, confidence, [r[id_column] for r in ranked[1:]]
+
+    def __init__(
+        self,
+        id_column: str,
+        tiers: dict[str, int],
+        source: str,
+        alias_types: Callable[[str, str], set[str]],
+        rank: Callable[[dict], tuple],
+    ) -> None:
+        self.id_column = id_column
+        self.tiers = tiers
+        self.source = source
+        self.alias_types = alias_types
+        self.rank = rank
+
+    def pick(self, hit: LookupHit, ctx: ResolverContext) -> Disambiguation:
+        allowed = self.alias_types(hit.original, ctx.extras["input_type"])
+        rows = [r for r in hit.candidates if r["alias_type"] in allowed]
+        rows = [r for r in rows if r.get("primary_assembly", True)] or rows
+        if not rows:
+            return Disambiguation(chosen=None, confidence=0.0, source="none")
+
+        def tier(row: dict) -> int:
+            return self.tiers[row["alias_type"]]
+
+        best_rows: dict[str, dict] = {}  # one row per target: its best alias match
+        for row in rows:
+            current = best_rows.get(row[self.id_column])
+            if current is None or tier(row) < tier(current):
+                best_rows[row[self.id_column]] = row
+        ranked = sorted(
+            best_rows.values(), key=lambda r: (tier(r), *self.rank(r), r[self.id_column])
+        )
+        best = ranked[0]
+        if sum(1 for r in ranked if tier(r) == tier(best)) > 1:
+            confidence = 0.7
+        else:
+            confidence = 1.0 if tier(best) == 0 else 0.9
+        return Disambiguation(
+            chosen=best,
+            confidence=confidence,
+            source=f"{self.source}:{best['alias_type']}",
+            alternatives=[r[self.id_column] for r in ranked[1:]],
+        )
 
 
-def _report(tool: str, results: list[Resolution]) -> ResolutionReport:
-    resolved = sum(1 for r in results if r.resolved_value is not None)
-    return ResolutionReport(
-        tool=tool,
-        total=len(results),
-        resolved=resolved,
-        unresolved=len(results) - resolved,
-        ambiguous=sum(1 for r in results if r.alternatives),
-        results=results,
-    )
+def _gene_alias_types(original: str, input_type: str) -> set[str]:
+    if input_type == "auto":
+        input_type = "ensembl_id" if _ENSEMBL_GENE_ID.match(original.strip()) else "symbol"
+    return _GENE_LANES[input_type]
 
 
-def _allowed(input_type: str, lanes: dict[str, frozenset[str]], auto: str | None) -> frozenset[str]:
-    """The alias types an input may match: its ``input_type``'s lane or, for
-    ``"auto"``, the lane named by ``auto`` (None: every alias type)."""
-    if input_type != "auto":
-        return lanes[input_type]
-    return lanes[auto] if auto else frozenset().union(*lanes.values())
+class GeneResultBuilder:
+    def build(
+        self, key: str, original: str, picked: Disambiguation | None, ctx: ResolverContext
+    ) -> GeneResolution:
+        row = picked.chosen if picked is not None else None
+        if row is None:
+            return GeneResolution(
+                input_value=original,
+                resolved_value=None,
+                confidence=0.0,
+                source="none",
+                organism=ctx.organism,
+            )
+        return GeneResolution(
+            input_value=original,
+            resolved_value=row["ensembl_gene_id"],
+            confidence=picked.confidence,
+            source=picked.source,
+            alternatives=picked.alternatives,
+            ensembl_gene_id=row["ensembl_gene_id"],
+            symbol=row["symbol"],
+            organism=ctx.organism,
+            ncbi_gene_id=row["ncbi_gene_id"],
+        )
 
 
-def _require_species(organism: str) -> str:
+class ProteinResultBuilder:
+    def build(
+        self, key: str, original: str, picked: Disambiguation | None, ctx: ResolverContext
+    ) -> ProteinResolution:
+        row = picked.chosen if picked is not None else None
+        if row is None:
+            return ProteinResolution(
+                input_value=original,
+                resolved_value=None,
+                confidence=0.0,
+                source="none",
+                organism=ctx.organism,
+            )
+        return ProteinResolution(
+            input_value=original,
+            resolved_value=row["uniprot_id"],
+            confidence=picked.confidence,
+            source=picked.source,
+            alternatives=picked.alternatives,
+            uniprot_id=row["uniprot_id"],
+            gene_name=row["gene_name"],
+            protein_name=row["protein_name"],
+            organism=ctx.organism,
+        )
+
+
+class ProteinSequenceEnricher:
+    """Add each resolved protein's sequence from the proteins table."""
+
+    def enrich(
+        self, results: dict[str, ProteinResolution], ctx: ResolverContext
+    ) -> dict[str, ProteinResolution]:
+        ids = sorted({r.uniprot_id for r in results.values() if r.uniprot_id})
+        hits = TableLookup("proteins", "uniprot_id").lookup(ids, ctx)
+        for result in results.values():
+            hit = hits.get(result.uniprot_id) if result.uniprot_id else None
+            if hit is not None:
+                result.sequence = hit.candidates[0]["sequence"]
+                result.sequence_length = hit.candidates[0]["sequence_length"]
+        return results
+
+
+gene_pipeline: ResolverPipeline[GeneResolution] = ResolverPipeline(
+    tool="resolve_genes",
+    result_builder=GeneResultBuilder(),
+    preprocessor=_gene_key,
+    local_lookup=TableLookup("aliases", "alias"),
+    disambiguator=TieredAliasDisambiguator(
+        "ensembl_gene_id",
+        GENE_ALIAS_TIERS,
+        "ensembl",
+        _gene_alias_types,
+        rank=lambda r: (r["biotype"] != "protein_coding",),
+    ),
+)
+
+protein_pipeline: ResolverPipeline[ProteinResolution] = ResolverPipeline(
+    tool="resolve_proteins",
+    result_builder=ProteinResultBuilder(),
+    preprocessor=_protein_key,
+    local_lookup=TableLookup("aliases", "alias"),
+    disambiguator=TieredAliasDisambiguator(
+        "uniprot_id",
+        PROTEIN_ALIAS_TIERS,
+        "uniprot",
+        lambda original, input_type: _PROTEIN_LANES[input_type],
+        rank=lambda r: (-(r["annotation_score"] or 0),),
+    ),
+    enricher=ProteinSequenceEnricher(),
+)
+
+
+# ---------------------------------------------------------------------------
+# Entry points (called by the built-in backends in genes.py and proteins.py)
+# ---------------------------------------------------------------------------
+
+
+def _extras(organism: str, input_type: str) -> dict[str, object]:
     species = scientific_name(organism)
     if species is None:
         raise ValueError(
             f"The Ensembl reference tables cover {sorted(ORGANISMS.values())}, not {organism!r}"
         )
-    return species
-
-
-# ---------------------------------------------------------------------------
-# Genes
-# ---------------------------------------------------------------------------
-
-
-def _gene_rank(row: dict[str, Any]) -> tuple:
-    return (row["biotype"] != "protein_coding",)
+    return {"scientific_name": species, "input_type": input_type}
 
 
 def resolve_genes(
-    values: list[str],
-    *,
-    organism: str = "human",
-    input_type: str = "auto",
-    snapshot: str | None = None,
+    values: list[str], *, organism: str, input_type: str, snapshot: str | None = None
 ) -> ResolutionReport:
-    """Resolve human or mouse gene symbols and Ensembl IDs to Ensembl gene IDs."""
-    species = _require_species(organism)
-    if not values:
-        return _report(GENES_TOOL, [])
-    keys = [_key(v) for v in values]
-    table = _open(GENE_ALIASES, snapshot)
-    by_alias: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in _query(table, "alias", (k for k in keys if k), species):
-        by_alias[row["alias"]].append(row)
-
-    results: list[Resolution] = []
-    for value, key in zip(values, keys, strict=True):
-        auto = "ensembl_id" if _ENSEMBL_GENE_ID.match(value.strip()) else "symbol"
-        allowed = _allowed(input_type, _GENE_LANES, auto)
-        rows = [r for r in by_alias.get(key, []) if r["alias_type"] in allowed]
-        # Copies of a gene on alternate haplotypes and patches are not rivals
-        # to its primary-assembly copy. A gene found only there still resolves.
-        rows = [r for r in rows if r["primary_assembly"]] or rows
-        if not rows:
-            results.append(
-                GeneResolution(
-                    input_value=value,
-                    resolved_value=None,
-                    confidence=0.0,
-                    source="none",
-                    organism=organism,
-                )
-            )
-            continue
-        best, confidence, alternatives = _pick(
-            rows, "ensembl_gene_id", GENE_ALIAS_TIERS, _gene_rank
-        )
-        results.append(
-            GeneResolution(
-                input_value=value,
-                resolved_value=best["ensembl_gene_id"],
-                confidence=confidence,
-                source=f"ensembl:{best['alias_type']}",
-                alternatives=alternatives,
-                ensembl_gene_id=best["ensembl_gene_id"],
-                symbol=best["symbol"],
-                organism=organism,
-                ncbi_gene_id=best["ncbi_gene_id"],
-            )
-        )
-    return _report(GENES_TOOL, results)
-
-
-# ---------------------------------------------------------------------------
-# Proteins
-# ---------------------------------------------------------------------------
-
-
-def _protein_rank(row: dict[str, Any]) -> tuple:
-    return (-(row["annotation_score"] or 0),)
+    extras = _extras(organism, input_type)
+    if values:
+        extras["aliases"] = _open(GENE_ALIASES, snapshot)
+    return gene_pipeline.resolve(values, organism=organism, extras=extras)
 
 
 def resolve_proteins(
-    values: list[str],
-    *,
-    organism: str = "human",
-    input_type: str = "auto",
-    snapshot: str | None = None,
+    values: list[str], *, organism: str, input_type: str, snapshot: str | None = None
 ) -> ResolutionReport:
-    """Resolve human or mouse protein names, gene names, UniProt accessions and
-    Ensembl IDs to Swiss-Prot accessions."""
-    species = _require_species(organism)
-    if not values:
-        return _report(PROTEINS_TOOL, [])
-    keys = [_key(v, isoforms=True) for v in values]
-    aliases = _open(PROTEIN_ALIASES, snapshot)
-    # Read sequences from the same build as the aliases, even while a newer
-    # build is being written.
-    proteins = _open(PROTEINS, snapshot or _table_snapshot(aliases))
-    by_alias: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in _query(aliases, "alias", (k for k in keys if k), species):
-        by_alias[row["alias"]].append(row)
-
-    allowed = _allowed(input_type, _PROTEIN_LANES, None)
-    picks: list[tuple[dict[str, Any], float, list[str]] | None] = []
-    for key in keys:
-        rows = [r for r in by_alias.get(key, []) if r["alias_type"] in allowed]
-        picks.append(
-            _pick(rows, "uniprot_id", PROTEIN_ALIAS_TIERS, _protein_rank) if rows else None
-        )
-
-    chosen = {p[0]["uniprot_id"] for p in picks if p is not None}
-    sequences = {row["uniprot_id"]: row for row in _query(proteins, "uniprot_id", chosen, species)}
-    results: list[Resolution] = []
-    for value, pick in zip(values, picks, strict=True):
-        if pick is None:
-            results.append(
-                ProteinResolution(
-                    input_value=value,
-                    resolved_value=None,
-                    confidence=0.0,
-                    source="none",
-                    organism=organism,
-                )
-            )
-            continue
-        best, confidence, alternatives = pick
-        protein = sequences.get(best["uniprot_id"], {})
-        results.append(
-            ProteinResolution(
-                input_value=value,
-                resolved_value=best["uniprot_id"],
-                confidence=confidence,
-                source=f"uniprot:{best['alias_type']}",
-                alternatives=alternatives,
-                uniprot_id=best["uniprot_id"],
-                gene_name=best["gene_name"],
-                protein_name=best["protein_name"],
-                organism=organism,
-                sequence=protein.get("sequence"),
-                sequence_length=protein.get("sequence_length"),
-            )
-        )
-    return _report(PROTEINS_TOOL, results)
+    extras = _extras(organism, input_type)
+    if values:
+        aliases = _open(PROTEIN_ALIASES, snapshot)
+        if snapshot is None:  # read sequences from the same build as the aliases
+            snapshot = (aliases.schema.metadata or {}).get(b"snapshot", b"").decode() or None
+        extras["aliases"] = aliases
+        extras["proteins"] = _open(PROTEINS, snapshot)
+    return protein_pipeline.resolve(values, organism=organism, extras=extras)
