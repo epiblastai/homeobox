@@ -44,6 +44,11 @@ build-apps = [
     "huggingface_hub>=2.7",
     "modal>=1.7.0",
 ]
+# RDKit, for resolve_molecules to match SMILES against the PubChem tables by
+# InChIKey. Without it, SMILES go to live PubChem.
+molecules = [
+    "rdkit",
+]
 
 [project.scripts]
 polycomb = "polycomb.cli:main"

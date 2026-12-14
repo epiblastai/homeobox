@@ -33,9 +33,9 @@ below, then gget.
 published monthly to Hugging Face at
 [epiblastai/polycomb-pubchem](https://huggingface.co/datasets/epiblastai/polycomb-pubchem),
 in place over `hf://` like the Ensembl tables. Names match a title or synonym,
-CIDs match directly, and SMILES match by InChIKey, which needs RDKit
-(`pip install rdkit`); without it, SMILES go to live PubChem. Values the tables
-miss fall back to live PubChem, then ChEMBL for names. Pin a build with the
+CIDs match directly, and SMILES match by InChIKey, which needs RDKit (the
+`molecules` dependency group, or `pip install rdkit`); without it, SMILES go to
+live PubChem. Values the tables miss fall back to live PubChem, then ChEMBL for names. Pin a build with the
 `snapshot` option, e.g. `resolve_molecules(["aspirin"], snapshot="pubchem-2026-12-14")`,
 and set `POLYCOMB_PUBCHEM_DB` to read the tables from elsewhere.
 
