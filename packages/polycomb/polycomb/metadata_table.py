@@ -1,7 +1,9 @@
 """LanceModel schemas and DB helpers for self-hosted reference databases.
 
-Nine tables: organisms, genomic features, genomic feature aliases, ontology terms,
-compounds, compound synonyms, proteins, protein aliases, and guide RNAs.
+Tables: organisms, genomic features, genomic feature aliases, ontology terms,
+proteins, protein aliases, guide RNAs, cell lines, and cell line synonyms.
+(Molecules resolve against the PubChem tables instead: see
+``polycomb.pubchem_tables``.)
 Stored in a single LanceDB at ``~/.cache/polycomb/reference_db/`` by default,
 or at the path configured in ``~/.polycomb/config.json``.
 """
@@ -19,8 +21,6 @@ ORGANISMS_TABLE = "organisms"
 GENOMIC_FEATURES_TABLE = "genomic_features"
 GENOMIC_FEATURE_ALIASES_TABLE = "genomic_feature_aliases"
 ONTOLOGY_TERMS_TABLE = "ontology_terms"
-COMPOUNDS_TABLE = "compounds"
-COMPOUND_SYNONYMS_TABLE = "compound_synonyms"
 PROTEINS_TABLE = "proteins"
 PROTEIN_ALIASES_TABLE = "protein_aliases"
 GUIDE_RNAS_TABLE = "guide_rnas"
@@ -169,48 +169,6 @@ class OntologyTermRecord(LanceModel):
     synonyms: str | None
     parent_ids: list[str]
     is_obsolete: bool
-
-
-class CompoundRecord(LanceModel):
-    """One row per PubChem compound.
-
-    Parameters
-    ----------
-    pubchem_cid:
-        PubChem Compound ID (primary key).
-    name:
-        Preferred compound name from CID-Title.
-    canonical_smiles:
-        Canonical SMILES from CID-SMILES, if available.
-    """
-
-    pubchem_cid: int
-    name: str
-    canonical_smiles: str | None = None
-
-
-class CompoundSynonymRecord(LanceModel):
-    """Flattened synonym table for fast name → CID lookup.
-
-    The ``synonym`` column is lowercased at ingestion time so that lookups
-    can use a scalar index with ``WHERE synonym IN (...)``.
-
-    Parameters
-    ----------
-    synonym:
-        Lowercased synonym string for case-insensitive exact match.
-    synonym_original:
-        Original casing of the synonym.
-    pubchem_cid:
-        FK to ``CompoundRecord.pubchem_cid``.
-    is_title:
-        ``True`` if this synonym is the preferred title from CID-Title.
-    """
-
-    synonym: str
-    synonym_original: str
-    pubchem_cid: int
-    is_title: bool
 
 
 class ProteinRecord(LanceModel):
@@ -399,8 +357,6 @@ REFERENCE_TABLE_SCHEMAS: dict[str, type[LanceModel]] = {
     GENOMIC_FEATURES_TABLE: GenomicFeatureRecord,
     GENOMIC_FEATURE_ALIASES_TABLE: GenomicFeatureAliasRecord,
     ONTOLOGY_TERMS_TABLE: OntologyTermRecord,
-    COMPOUNDS_TABLE: CompoundRecord,
-    COMPOUND_SYNONYMS_TABLE: CompoundSynonymRecord,
     PROTEINS_TABLE: ProteinRecord,
     PROTEIN_ALIASES_TABLE: ProteinAliasRecord,
     GUIDE_RNAS_TABLE: GuideRnaRecord,

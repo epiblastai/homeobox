@@ -42,8 +42,8 @@ and set `POLYCOMB_PUBCHEM_DB` to read the tables from elsewhere.
 ## Reference cache setup and maintenance
 
 Polycomb resolvers use a shared LanceDB reference cache for fast local lookup of
-genes, proteins, ontology terms, molecules, guide RNAs, organisms, and cell
-lines. The cache is optional: resolvers are expected to return structured
+genes, proteins, ontology terms, guide RNAs, organisms, and cell lines
+(molecules use the PubChem tables above). The cache is optional: resolvers are expected to return structured
 reports when the cache is missing or empty, and several resolvers can fall back
 to online services such as Ensembl/gget, OLS, PubChem, ChEMBL, and BLAT where
 appropriate. A populated cache is still recommended for speed, reproducibility,
@@ -57,7 +57,7 @@ By default, Polycomb looks for:
 
 A prefilled cache is available for download from Hugging Face at
 [epiblastai/polycomb-lancedb](https://huggingface.co/datasets/epiblastai/polycomb-lancedb).
-It ships with a few ontologies, PubChem, and Ensembl, plus guide RNAs
+It ships with a few ontologies and Ensembl, plus guide RNAs
 pre-resolved using bowtie2. Download it and point `setup` at the resulting path
 to use it as your reference cache.
 

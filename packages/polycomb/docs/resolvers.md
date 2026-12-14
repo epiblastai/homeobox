@@ -49,7 +49,6 @@ Resolution is backed by a LanceDB **reference database** — a set of tables tha
 | `organisms` | Organism metadata (common/scientific name, Ensembl prefix) |
 | `genomic_features` / `genomic_feature_aliases` | Gene records and their aliases |
 | `proteins` / `protein_aliases` | Protein records and aliases |
-| `compounds` / `compound_synonyms` | Molecule records and synonyms |
 | `ontology_terms` | Unified ontology terms (cell types, tissues, diseases, …) |
 | `cell_lines` / `cell_line_synonyms` | Cellosaurus cell-line records and aliases |
 | `guide_rnas` | Guide-RNA resolution cache |
