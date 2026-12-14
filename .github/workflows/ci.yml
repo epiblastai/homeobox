@@ -40,7 +40,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       # build-apps: the build app tests import huggingface_hub.
-      - run: uv sync --package polycomb --extra dev --group build-apps
+      # molecules: RDKit, for the SMILES lookups in the PubChem table tests.
+      - run: uv sync --package polycomb --extra dev --group build-apps --group molecules
       # polycomb imports homeobox, which is a maturin (Rust) extension, so it
       # must be compiled into the workspace venv before the tests can import it.
       - uses: PyO3/maturin-action@v1

@@ -27,11 +27,23 @@ download of the dataset. Setting `HF_TOKEN` avoids Hugging Face's stricter
 rate limit for anonymous reads. Other organisms still use the reference cache
 below, then gget.
 
+## PubChem tables (molecules)
+
+`resolve_molecules` reads PubChem compound titles, synonyms and structures
+published monthly to Hugging Face at
+[epiblastai/polycomb-pubchem](https://huggingface.co/datasets/epiblastai/polycomb-pubchem),
+in place over `hf://` like the Ensembl tables. Names match a title or synonym,
+CIDs match directly, and SMILES match by InChIKey, which needs RDKit (the
+`molecules` dependency group, or `pip install rdkit`); without it, SMILES go to
+live PubChem. Values the tables miss fall back to live PubChem, then ChEMBL for names. Pin a build with the
+`snapshot` option, e.g. `resolve_molecules(["aspirin"], snapshot="pubchem-2026-12-14")`,
+and set `POLYCOMB_PUBCHEM_DB` to read the tables from elsewhere.
+
 ## Reference cache setup and maintenance
 
 Polycomb resolvers use a shared LanceDB reference cache for fast local lookup of
-genes, proteins, ontology terms, molecules, guide RNAs, organisms, and cell
-lines. The cache is optional: resolvers are expected to return structured
+genes, proteins, ontology terms, guide RNAs, organisms, and cell lines
+(molecules use the PubChem tables above). The cache is optional: resolvers are expected to return structured
 reports when the cache is missing or empty, and several resolvers can fall back
 to online services such as Ensembl/gget, OLS, PubChem, ChEMBL, and BLAT where
 appropriate. A populated cache is still recommended for speed, reproducibility,
@@ -45,7 +57,7 @@ By default, Polycomb looks for:
 
 A prefilled cache is available for download from Hugging Face at
 [epiblastai/polycomb-lancedb](https://huggingface.co/datasets/epiblastai/polycomb-lancedb).
-It ships with a few ontologies, PubChem, and Ensembl, plus guide RNAs
+It ships with a few ontologies and Ensembl, plus guide RNAs
 pre-resolved using bowtie2. Download it and point `setup` at the resulting path
 to use it as your reference cache.
 

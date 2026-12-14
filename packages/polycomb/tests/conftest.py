@@ -1,6 +1,6 @@
 import pytest
 
-from polycomb import ensembl_tables
+from polycomb import ensembl_tables, pubchem_tables
 from polycomb.resolvers import backends
 from tests.build_apps.ensembl_fixtures import DATABASE, ENTRIES, write_dump
 
@@ -18,6 +18,14 @@ def _no_remote_ensembl_tables(tmp_path, monkeypatch):
     uses ``ensembl_db``."""
     monkeypatch.setenv(ensembl_tables.URI_VAR, str(tmp_path / "no_ensembl_tables"))
     monkeypatch.delenv(ensembl_tables.STORAGE_OPTIONS_VAR, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_remote_pubchem_tables(tmp_path, monkeypatch):
+    """Keep the PubChem tables off Hugging Face: a test that needs them uses
+    ``pubchem_db``."""
+    monkeypatch.setenv(pubchem_tables.URI_VAR, str(tmp_path / "no_pubchem_tables"))
+    monkeypatch.delenv(pubchem_tables.STORAGE_OPTIONS_VAR, raising=False)
 
 
 @pytest.fixture
@@ -51,4 +59,16 @@ def ensembl_db(tmp_path, make_snapshot, monkeypatch):
     uri = str(tmp_path / "ensembl_db")
     build.write(build.connect(uri), make_snapshot(), log=lambda _: None)
     monkeypatch.setenv(ensembl_tables.URI_VAR, uri)
+    return uri
+
+
+@pytest.fixture
+def pubchem_db(tmp_path, monkeypatch):
+    """PubChem tables holding the fixture release, set in the environment."""
+    from build_apps.pubchem import build
+    from tests.build_apps.pubchem_fixtures import RELEASE, table_rows
+
+    uri = str(tmp_path / "pubchem_db")
+    build.write(build.connect(uri), RELEASE, table_rows(), log=lambda *_: None)
+    monkeypatch.setenv(pubchem_tables.URI_VAR, uri)
     return uri

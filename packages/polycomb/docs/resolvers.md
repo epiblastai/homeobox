@@ -49,7 +49,6 @@ Resolution is backed by a LanceDB **reference database** — a set of tables tha
 | `organisms` | Organism metadata (common/scientific name, Ensembl prefix) |
 | `genomic_features` / `genomic_feature_aliases` | Gene records and their aliases |
 | `proteins` / `protein_aliases` | Protein records and aliases |
-| `compounds` / `compound_synonyms` | Molecule records and synonyms |
 | `ontology_terms` | Unified ontology terms (cell types, tissues, diseases, …) |
 | `cell_lines` / `cell_line_synonyms` | Cellosaurus cell-line records and aliases |
 | `guide_rnas` | Guide-RNA resolution cache |
@@ -68,8 +67,9 @@ When a value misses the local cache, the built-in backends cascade to external s
 | Genes (Ensembl ID) | `genomic_features` | `gget.info` |
 | Proteins (name) | `protein_aliases` | `gget.info` |
 | Proteins (accession) | `proteins` | *(none — local only)* |
-| Molecules (name) | `compound_synonyms` | PubChem → ChEMBL |
-| Molecules (smiles/cid) | — | RDKit canonicalize → PubChem |
+| Molecules (name) | PubChem tables (`pubchem_synonyms`, on Hugging Face) | PubChem → ChEMBL |
+| Molecules (smiles) | PubChem tables (`pubchem_compounds` by InChIKey, needs RDKit) | RDKit canonicalize → PubChem |
+| Molecules (cid) | PubChem tables (`pubchem_compounds`) | PubChem |
 | Guide RNAs | `guide_rnas` cache | UCSC BLAT → Ensembl overlap annotation |
 | Cell lines | `cell_lines` / synonyms | LanceDB full-text search |
 | Ontology terms | `ontology_terms` indices | OLS |

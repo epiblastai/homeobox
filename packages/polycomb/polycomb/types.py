@@ -52,6 +52,7 @@ class MoleculeResolution(Resolution):
     inchi_key: str | None = None
     iupac_name: str | None = None
     chembl_id: str | None = None
+    pubchem_release: str | None = None  # PubChem release of the reference tables used
 
 
 @dataclass

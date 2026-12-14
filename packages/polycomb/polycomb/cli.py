@@ -9,8 +9,6 @@ from typing import Any
 
 from polycomb.metadata_table import (
     CELL_LINE_SYNONYMS_TABLE,
-    COMPOUND_SYNONYMS_TABLE,
-    COMPOUNDS_TABLE,
     DEFAULT_REFERENCE_DB_PATH,
     GENOMIC_FEATURE_ALIASES_TABLE,
     GENOMIC_FEATURES_TABLE,
@@ -37,8 +35,6 @@ SCALAR_INDEXES = [
     (PROTEIN_ALIASES_TABLE, "organism", "BTREE"),
     (GENOMIC_FEATURES_TABLE, "ensembl_gene_id", "BTREE"),
     (PROTEINS_TABLE, "uniprot_id", "BTREE"),
-    (COMPOUNDS_TABLE, "pubchem_cid", "BTREE"),
-    (COMPOUND_SYNONYMS_TABLE, "synonym", "BTREE"),
     (GUIDE_RNAS_TABLE, "guide_sequence", "BTREE"),
     (GENOMIC_FEATURE_ALIASES_TABLE, "organism", "BITMAP"),
     (GENOMIC_FEATURES_TABLE, "organism", "BITMAP"),
