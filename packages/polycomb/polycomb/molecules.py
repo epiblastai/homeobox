@@ -1,35 +1,24 @@
 """Small molecule name → structure resolution.
 
 Three input types run on the shared resolver pipeline (see
-``specs/resolver-framework.md``):
+``specs/resolver-framework.md``), each against the PubChem tables first (see
+``polycomb.pubchem_tables``) and live services only for what they miss:
 
-- ``name`` — control short-circuit (prescan) → local compound_synonyms lookup →
-  title-preference disambiguation → SMILES enrichment → PubChem → ChEMBL cascade.
-- ``smiles`` — RDKit canonicalize + PubChem (fallback only).
-- ``cid`` — PubChem property fetch (fallback only).
+- ``name`` — control short-circuit (prescan) → title/synonym lookup →
+  structure enrichment → live PubChem → ChEMBL.
+- ``smiles`` — RDKit InChIKey lookup → live PubChem (with RDKit canonicalization).
+- ``cid`` — CID lookup → live PubChem.
 """
 
 import re
 from typing import Literal
 
-import polars as pl
 import requests
-from homeobox.util import sql_escape
 
+from polycomb import pubchem_tables
 from polycomb._rate_limit import rate_limited
-from polycomb.metadata_table import (
-    COMPOUND_SYNONYMS_TABLE,
-    COMPOUNDS_TABLE,
-    get_reference_db_or_none,
-    open_reference_table_or_none,
-)
 from polycomb.perturbations import _CHEMICAL_NEGATIVE_CONTROLS
-from polycomb.resolvers import (
-    Disambiguation,
-    LookupHit,
-    ResolverContext,
-    ResolverPipeline,
-)
+from polycomb.resolvers import ResolverContext, ResolverPipeline
 from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import MoleculeResolution, ResolutionReport
 
@@ -184,18 +173,6 @@ def _resolve_chembl_fallback(name: str, cleaned: str) -> MoleculeResolution | No
     )
 
 
-def _has_compound_tables() -> bool:
-    """Check if the compound LanceDB tables are populated."""
-    try:
-        db = get_reference_db_or_none()
-        if db is None:
-            return False
-        tables = db.list_tables().tables
-        return COMPOUND_SYNONYMS_TABLE in tables
-    except (RuntimeError, Exception):
-        return False
-
-
 def _resolve_single_smiles(smiles: str) -> MoleculeResolution:
     """Resolve a single SMILES string."""
     # Canonicalize first
@@ -312,109 +289,6 @@ class ControlCompoundFallback:
         return None
 
 
-class CompoundSynonymLookup:
-    """Batch lookup against the compound_synonyms table (synonym → CIDs)."""
-
-    def lookup(self, keys: list[str], ctx: ResolverContext) -> dict[str, LookupHit | None]:
-        if not keys or not _has_compound_tables():
-            return {key: None for key in keys}
-
-        table = open_reference_table_or_none(COMPOUND_SYNONYMS_TABLE)
-        if table is None:
-            return {key: None for key in keys}
-
-        frames: list[pl.DataFrame] = []
-        for i in range(0, len(keys), 500):
-            batch = keys[i : i + 500]
-            in_clause = ", ".join(f"'{sql_escape(n)}'" for n in batch)
-            frames.append(
-                table.search()
-                .where(f"synonym IN ({in_clause})", prefilter=True)
-                .select(["synonym", "synonym_original", "pubchem_cid", "is_title"])
-                .to_polars()
-            )
-
-        all_syns = pl.concat(frames)
-        if all_syns.is_empty():
-            return {key: None for key in keys}
-
-        present: dict[str, LookupHit] = {}
-        for row in all_syns.group_by("synonym").agg(pl.all()).iter_rows(named=True):
-            candidates = [
-                {"pubchem_cid": cid, "synonym_original": original, "is_title": bool(is_title)}
-                for cid, original, is_title in zip(
-                    row["pubchem_cid"], row["synonym_original"], row["is_title"], strict=True
-                )
-            ]
-            present[row["synonym"]] = LookupHit(
-                key=row["synonym"], candidates=candidates, source="lancedb"
-            )
-
-        return {key: present.get(key) for key in keys}
-
-
-class TitlePreferenceDisambiguator:
-    """Prefer a title synonym (confidence 1.0) over a plain synonym (0.9)."""
-
-    def pick(self, hit: LookupHit, ctx: ResolverContext) -> Disambiguation:
-        best = next((c for c in hit.candidates if c["is_title"]), hit.candidates[0])
-        confidence = 1.0 if best["is_title"] else 0.9
-        return Disambiguation(chosen=best, confidence=confidence, source=hit.source)
-
-
-class CompoundSmilesEnricher:
-    """Fill canonical_smiles for locally-resolved compounds via one batched lookup."""
-
-    def enrich(
-        self, results: dict[str, MoleculeResolution], ctx: ResolverContext
-    ) -> dict[str, MoleculeResolution]:
-        cids = list({r.pubchem_cid for r in results.values() if r.pubchem_cid is not None})
-        if not cids:
-            return results
-        db = get_reference_db_or_none()
-        if db is None or COMPOUNDS_TABLE not in db.list_tables().tables:
-            return results
-
-        table = db.open_table(COMPOUNDS_TABLE)
-        smiles_map: dict[int, str | None] = {}
-        for i in range(0, len(cids), 500):
-            batch = cids[i : i + 500]
-            in_clause = ", ".join(str(c) for c in batch)
-            comp_df = (
-                table.search()
-                .where(f"pubchem_cid IN ({in_clause})", prefilter=True)
-                .select(["pubchem_cid", "canonical_smiles"])
-                .to_polars()
-            )
-            for row in comp_df.iter_rows(named=True):
-                smiles_map[row["pubchem_cid"]] = row["canonical_smiles"]
-
-        for res in results.values():
-            if res.pubchem_cid is not None and res.canonical_smiles is None:
-                res.canonical_smiles = smiles_map.get(res.pubchem_cid)
-        return results
-
-
-class MoleculeResultBuilder:
-    """Build a ``MoleculeResolution`` from a synonym hit, or an unresolved stub."""
-
-    def build(
-        self, key: str, original: str, picked: Disambiguation | None, ctx: ResolverContext
-    ) -> MoleculeResolution:
-        if picked is None or picked.chosen is None:
-            return MoleculeResolution(
-                input_value=original, resolved_value=None, confidence=0.0, source="none"
-            )
-        chosen = picked.chosen
-        return MoleculeResolution(
-            input_value=original,
-            resolved_value=chosen["synonym_original"],
-            confidence=picked.confidence,
-            source=picked.source,
-            pubchem_cid=chosen["pubchem_cid"],
-        )
-
-
 class PubChemNameFallback:
     """Fallback: resolve a name via PubChem (cleaned, then raw)."""
 
@@ -479,24 +353,36 @@ class CidFallback:
 
 molecule_name_pipeline: ResolverPipeline[MoleculeResolution] = ResolverPipeline(
     tool="resolve_molecules",
-    result_builder=MoleculeResultBuilder(),
+    result_builder=pubchem_tables.ResultBuilder(
+        lambda result, row: row["synonym_original"], canonicalize_smiles
+    ),
     preprocessor=_clean_key,
     prescan_fallbacks=[ControlCompoundFallback()],
-    local_lookup=CompoundSynonymLookup(),
-    disambiguator=TitlePreferenceDisambiguator(),
-    enricher=CompoundSmilesEnricher(),
+    local_lookup=pubchem_tables.SynonymLookup(),
+    disambiguator=pubchem_tables.synonym_disambiguator,
+    enricher=pubchem_tables.CompoundEnricher(canonicalize_smiles),
     fallbacks=[PubChemNameFallback(), ChemblFallback()],
 )
 
 molecule_smiles_pipeline: ResolverPipeline[MoleculeResolution] = ResolverPipeline(
     tool="resolve_molecules",
-    result_builder=MoleculeResultBuilder(),
+    result_builder=pubchem_tables.ResultBuilder(
+        lambda result, row: result.canonical_smiles, canonicalize_smiles
+    ),
+    preprocessor=pubchem_tables.smiles_key,
+    local_lookup=pubchem_tables.CompoundLookup("inchi_key"),
+    disambiguator=pubchem_tables.inchi_key_disambiguator,
     fallbacks=[SmilesFallback()],
 )
 
 molecule_cid_pipeline: ResolverPipeline[MoleculeResolution] = ResolverPipeline(
     tool="resolve_molecules",
-    result_builder=MoleculeResultBuilder(),
+    result_builder=pubchem_tables.ResultBuilder(
+        lambda result, row: result.iupac_name or str(row["pubchem_cid"]), canonicalize_smiles
+    ),
+    preprocessor=pubchem_tables.cid_key,
+    local_lookup=pubchem_tables.CompoundLookup("pubchem_cid"),
+    disambiguator=pubchem_tables.cid_disambiguator,
     fallbacks=[CidFallback()],
 )
 
@@ -513,10 +399,15 @@ _PIPELINES_BY_INPUT_TYPE = {
 
 
 def _builtin_resolve_molecules(
-    values: list[str], *, input_type: Literal["name", "smiles", "cid"] = "name"
+    values: list[str],
+    *,
+    input_type: Literal["name", "smiles", "cid"] = "name",
+    snapshot: str | None = None,
 ) -> ResolutionReport:
-    """Built-in backend: the reference DB and PubChem/ChEMBL lane for ``input_type``."""
-    return _PIPELINES_BY_INPUT_TYPE[input_type].resolve(values)
+    """Built-in backend: the PubChem tables, then live PubChem (and ChEMBL for
+    names) for what they miss."""
+    extras = pubchem_tables.extras(snapshot) if values else {}
+    return _PIPELINES_BY_INPUT_TYPE[input_type].resolve(values, extras=extras)
 
 
 register_builtin(
@@ -524,9 +415,11 @@ register_builtin(
         tool="resolve_molecules",
         resolve=_builtin_resolve_molecules,
         description=(
-            "Names: known controls, reference DB compound synonyms, then PubChem "
-            "and ChEMBL. SMILES: RDKit canonicalization and PubChem. CIDs: PubChem."
+            "PubChem tables (hf://datasets/epiblastai/polycomb-pubchem): names by "
+            "title or synonym, SMILES by InChIKey (needs RDKit), CIDs directly. "
+            "Misses: live PubChem, then ChEMBL for names."
         ),
+        options=frozenset({"snapshot"}),
     )
 )
 
@@ -548,7 +441,9 @@ def resolve_molecules(
     input_type
         Type of input: ``"name"``, ``"smiles"``, or ``"cid"``.
     **options
-        Backend-specific options. The built-in backend accepts none.
+        Backend-specific options. The built-in backend accepts ``snapshot``, a
+        build of the PubChem tables to pin to, e.g. ``"pubchem-2026-12-14"``.
+        Default: the latest build.
 
     Returns
     -------

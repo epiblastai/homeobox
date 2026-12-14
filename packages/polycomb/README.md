@@ -27,6 +27,18 @@ download of the dataset. Setting `HF_TOKEN` avoids Hugging Face's stricter
 rate limit for anonymous reads. Other organisms still use the reference cache
 below, then gget.
 
+## PubChem tables (molecules)
+
+`resolve_molecules` reads PubChem compound titles, synonyms and structures
+published monthly to Hugging Face at
+[epiblastai/polycomb-pubchem](https://huggingface.co/datasets/epiblastai/polycomb-pubchem),
+in place over `hf://` like the Ensembl tables. Names match a title or synonym,
+CIDs match directly, and SMILES match by InChIKey, which needs RDKit
+(`pip install rdkit`); without it, SMILES go to live PubChem. Values the tables
+miss fall back to live PubChem, then ChEMBL for names. Pin a build with the
+`snapshot` option, e.g. `resolve_molecules(["aspirin"], snapshot="pubchem-2026-12-14")`,
+and set `POLYCOMB_PUBCHEM_DB` to read the tables from elsewhere.
+
 ## Reference cache setup and maintenance
 
 Polycomb resolvers use a shared LanceDB reference cache for fast local lookup of
