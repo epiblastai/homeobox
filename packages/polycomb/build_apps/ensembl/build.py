@@ -234,7 +234,7 @@ tags:
 # polycomb Ensembl and UniProt reference tables
 
 Gene and protein lookup tables for resolving gene symbols, Ensembl IDs, UniProt
-accessions and protein names, built twice a month by polycomb's
+accessions and protein names, built monthly by polycomb's
 `build_apps/ensembl` Modal app. Organisms: {organisms}.
 
 Current snapshot: `{snapshot.name}` (Ensembl release {snapshot.ensembl_release},
