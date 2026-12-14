@@ -37,6 +37,14 @@ docs = [
     "mkdocstrings[python]>=0.27",
 ]
 
+[dependency-groups]
+# Modal apps under build_apps/ that build and publish the reference tables.
+# Not part of the published package.
+build-apps = [
+    "huggingface_hub>=2.7",
+    "modal>=1.7.0",
+]
+
 [project.scripts]
 polycomb = "polycomb.cli:main"
 

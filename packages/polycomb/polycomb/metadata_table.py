@@ -415,8 +415,8 @@ REFERENCE_TABLE_SCHEMAS: dict[str, type[LanceModel]] = {
 
 
 def _is_remote_path(path: str) -> bool:
-    """Check if a path is a remote URI (S3, GCS, Azure)."""
-    return path.startswith(("s3://", "gs://", "az://"))
+    """Check if a path is a remote URI (S3, GCS, Azure, Hugging Face)."""
+    return path.startswith(("s3://", "gs://", "az://", "hf://"))
 
 
 def _config_reference_db() -> dict:
