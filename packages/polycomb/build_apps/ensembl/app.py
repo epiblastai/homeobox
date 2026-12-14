@@ -1,6 +1,6 @@
 """Modal app that keeps the gene and protein reference tables up to date on the Hub.
 
-Every Monday it checks the latest Ensembl and UniProt releases and, if the
+Twice a month (the 1st and 15th) it checks the latest Ensembl and UniProt releases and, if the
 Hugging Face dataset repo (``epiblastai/polycomb-ensembl``) does not hold that
 snapshot yet, builds the tables and publishes them as a new tagged commit.
 
@@ -10,7 +10,7 @@ write access to the repo.
 Run from ``packages/polycomb``. Build now (skipped if already up to date,
 unless --force):
     modal run -m build_apps.ensembl.app [--force] [--ensembl-release 116]
-Deploy the weekly schedule:
+Deploy the schedule:
     modal deploy -m build_apps.ensembl.app
 """
 
@@ -35,7 +35,9 @@ secret = modal.Secret.from_name("huggingface-secret", required_keys=["HF_TOKEN"]
     cpu=2,
     memory=8 * 1024,
     timeout=60 * 60,
-    schedule=modal.Cron("0 6 * * 1"),
+    # Roughly biweekly, to keep up with Ensembl releases. A run is skipped when
+    # the repo already holds the latest snapshot.
+    schedule=modal.Cron("0 6 1,15 * *"),
     # One writer at a time: a second build would publish over the first.
     max_containers=1,
     retries=modal.Retries(max_retries=2, initial_delay=60.0),
