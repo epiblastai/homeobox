@@ -11,6 +11,7 @@ from typing import Literal
 import polars as pl
 from homeobox.util import sql_escape
 
+from polycomb import ensembl_tables
 from polycomb.genes import (
     _base_ensembl_id,
     _is_ensembl_id,
@@ -360,13 +361,14 @@ protein_accession_pipeline: ResolverPipeline[ProteinResolution] = ResolverPipeli
 # ---------------------------------------------------------------------------
 
 
-def _builtin_resolve_proteins(
+def _reference_db_resolve_proteins(
     values: list[str],
     *,
     organism: str = "human",
     input_type: Literal["name", "accession", "auto"] = "auto",
 ) -> ResolutionReport:
-    """Built-in backend: route names and accessions to their pipelines and merge the reports."""
+    """Organisms without Ensembl reference tables: route names and accessions to
+    their reference-DB pipelines and merge the reports."""
     # Route each input to the name or accession lane, tracking positions so the
     # two sub-reports can be merged back into the caller's order. The lanes read
     # different tables: names go through protein_aliases, accessions straight to
@@ -422,14 +424,33 @@ def _builtin_resolve_proteins(
     )
 
 
+def _builtin_resolve_proteins(
+    values: list[str],
+    *,
+    organism: str = "human",
+    input_type: Literal["name", "accession", "auto"] = "auto",
+    snapshot: str | None = None,
+) -> ResolutionReport:
+    """Built-in backend: the Ensembl reference tables for human and mouse, the
+    reference DB and gget for other organisms."""
+    if ensembl_tables.scientific_name(organism) is not None:
+        return ensembl_tables.resolve_proteins(
+            values, organism=organism, input_type=input_type, snapshot=snapshot
+        )
+    if snapshot is not None:
+        raise ValueError(f"snapshot applies only to human and mouse, not {organism!r}")
+    return _reference_db_resolve_proteins(values, organism=organism, input_type=input_type)
+
+
 register_builtin(
     Backend(
         tool="resolve_proteins",
         resolve=_builtin_resolve_proteins,
         description=(
-            "Names: reference DB protein aliases, then gget.info. "
-            "UniProt accessions: reference DB proteins table only."
+            "Human and mouse: Ensembl/UniProt reference tables (hf://datasets/epiblastai/"
+            "polycomb-ensembl). Other organisms: reference DB, then gget."
         ),
+        options=frozenset({"snapshot"}),
     )
 )
 
@@ -462,7 +483,9 @@ def resolve_proteins(
         ``"name"`` for protein/gene names, ``"accession"`` for UniProt
         accessions, ``"auto"`` to detect per-value.
     **options
-        Backend-specific options. The built-in backend accepts none.
+        Backend-specific options. The built-in backend accepts ``snapshot``, a
+        build of the Ensembl reference tables to pin to (human and mouse only),
+        e.g. ``"ensembl-116_uniprot-2026_04"``. Default: the latest build.
 
     Returns
     -------

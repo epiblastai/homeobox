@@ -42,6 +42,7 @@ class GeneResolution(Resolution):
     symbol: str | None = None  # HGNC/MGI canonical symbol
     organism: str | None = None
     ncbi_gene_id: int | None = None
+    ensembl_release: int | None = None  # Ensembl release of the reference tables used
 
 
 @dataclass
@@ -61,6 +62,7 @@ class ProteinResolution(Resolution):
     organism: str | None = None
     sequence: str | None = None
     sequence_length: int | None = None
+    uniprot_release: str | None = None  # UniProt release of the reference tables used
 
 
 @dataclass

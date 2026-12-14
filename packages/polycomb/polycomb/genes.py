@@ -18,6 +18,7 @@ from typing import Literal
 import polars as pl
 from homeobox.util import sql_escape
 
+from polycomb import ensembl_tables
 from polycomb.metadata_table import (
     GENOMIC_FEATURE_ALIASES_TABLE,
     GENOMIC_FEATURES_TABLE,
@@ -475,13 +476,14 @@ gene_ensembl_pipeline: ResolverPipeline[GeneResolution] = ResolverPipeline(
 # ---------------------------------------------------------------------------
 
 
-def _builtin_resolve_genes(
+def _reference_db_resolve_genes(
     values: list[str],
     *,
     organism: str = "human",
     input_type: Literal["symbol", "ensembl_id", "auto"] = "auto",
 ) -> ResolutionReport:
-    """Built-in backend: route symbols and Ensembl IDs to their pipelines and merge the reports."""
+    """Organisms without Ensembl reference tables: route symbols and Ensembl IDs
+    to their reference-DB pipelines (with gget fallbacks) and merge the reports."""
     # Route each input to the symbol or Ensembl-ID lane, tracking positions so
     # the two sub-reports can be merged back into the caller's order.
     if input_type == "auto":
@@ -533,14 +535,33 @@ def _builtin_resolve_genes(
     )
 
 
+def _builtin_resolve_genes(
+    values: list[str],
+    *,
+    organism: str = "human",
+    input_type: Literal["symbol", "ensembl_id", "auto"] = "auto",
+    snapshot: str | None = None,
+) -> ResolutionReport:
+    """Built-in backend: the Ensembl reference tables for human and mouse, the
+    reference DB and gget for other organisms."""
+    if ensembl_tables.scientific_name(organism) is not None:
+        return ensembl_tables.resolve_genes(
+            values, organism=organism, input_type=input_type, snapshot=snapshot
+        )
+    if snapshot is not None:
+        raise ValueError(f"snapshot applies only to human and mouse, not {organism!r}")
+    return _reference_db_resolve_genes(values, organism=organism, input_type=input_type)
+
+
 register_builtin(
     Backend(
         tool="resolve_genes",
         resolve=_builtin_resolve_genes,
         description=(
-            "Symbols: reference DB gene aliases, then Ensembl via gget.search. "
-            "Ensembl IDs: reference DB features table, then gget.info."
+            "Human and mouse: Ensembl reference tables (hf://datasets/epiblastai/"
+            "polycomb-ensembl). Other organisms: reference DB, then gget."
         ),
+        options=frozenset({"snapshot"}),
     )
 )
 
@@ -573,7 +594,9 @@ def resolve_genes(
         ``"symbol"`` for gene symbols, ``"ensembl_id"`` for Ensembl IDs,
         ``"auto"`` to detect per-value.
     **options
-        Backend-specific options. The built-in backend accepts none.
+        Backend-specific options. The built-in backend accepts ``snapshot``, a
+        build of the Ensembl reference tables to pin to (human and mouse only),
+        e.g. ``"ensembl-116_uniprot-2026_04"``. Default: the latest build.
 
     Returns
     -------

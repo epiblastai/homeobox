@@ -13,6 +13,20 @@ curl -sSL https://raw.githubusercontent.com/epiblastai/homeobox/refs/heads/main/
 
 The install script copies skills from `skills/` into `~/.agents/skills/` and links them for Claude at `~/.claude/skills/`. Each skill documents the procedures and scripts for one workflow stage.
 
+## Ensembl reference tables (genes and proteins)
+
+For human and mouse, `resolve_genes` and `resolve_proteins` read prebuilt
+Ensembl and UniProt Swiss-Prot tables published monthly to Hugging Face at
+[epiblastai/polycomb-ensembl](https://huggingface.co/datasets/epiblastai/polycomb-ensembl).
+They are read in place over `hf://`; nothing is downloaded up front and nothing
+is written back. Pin a build with the `snapshot` option, e.g.
+`resolve_genes(["TP53"], snapshot="ensembl-116_uniprot-2026_04")`.
+
+Set `POLYCOMB_ENSEMBL_DB` to read the tables from elsewhere, such as a local
+download of the dataset. Setting `HF_TOKEN` avoids Hugging Face's stricter
+rate limit for anonymous reads. Other organisms still use the reference cache
+below, then gget.
+
 ## Reference cache setup and maintenance
 
 Polycomb resolvers use a shared LanceDB reference cache for fast local lookup of

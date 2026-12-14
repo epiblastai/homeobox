@@ -1,6 +1,8 @@
 import pytest
 
+from polycomb import ensembl_tables
 from polycomb.resolvers import backends
+from tests.build_apps.ensembl_fixtures import DATABASE, ENTRIES, write_dump
 
 
 @pytest.fixture(autouse=True)
@@ -8,3 +10,45 @@ def _builtin_backends_only(monkeypatch):
     """Test polycomb's own backends even when a backend plugin is installed."""
     monkeypatch.setattr(backends, "_overrides", {})
     monkeypatch.setattr(backends, "_plugins_loaded", True)
+
+
+@pytest.fixture(autouse=True)
+def _no_remote_ensembl_tables(tmp_path, monkeypatch):
+    """Keep the Ensembl reference tables off Hugging Face: a test that needs them
+    uses ``ensembl_db``."""
+    monkeypatch.setenv(ensembl_tables.URI_VAR, str(tmp_path / "no_ensembl_tables"))
+    monkeypatch.delenv(ensembl_tables.STORAGE_OPTIONS_VAR, raising=False)
+
+
+@pytest.fixture
+def dump(tmp_path):
+    from build_apps.ensembl.ensembl import CoreDump
+
+    return CoreDump(write_dump(tmp_path / DATABASE))
+
+
+@pytest.fixture
+def make_snapshot(dump):
+    """Build a snapshot from the fixtures, optionally with some genes removed."""
+    from build_apps.ensembl.build import organism_tables, snapshot_from
+
+    def make(ensembl_release=116, uniprot_release="2026_04", drop_genes=()):
+        tables = organism_tables(dump, ENTRIES, "homo_sapiens")
+        genes = tables["ensembl_gene_aliases"]
+        tables["ensembl_gene_aliases"] = genes.filter(
+            ~genes["ensembl_gene_id"].is_in(list(drop_genes))
+        )
+        return snapshot_from(ensembl_release, uniprot_release, {"homo_sapiens": DATABASE}, [tables])
+
+    return make
+
+
+@pytest.fixture
+def ensembl_db(tmp_path, make_snapshot, monkeypatch):
+    """Ensembl reference tables holding the fixture snapshot, set in the environment."""
+    from build_apps.ensembl import build
+
+    uri = str(tmp_path / "ensembl_db")
+    build.write(build.connect(uri), make_snapshot(), log=lambda _: None)
+    monkeypatch.setenv(ensembl_tables.URI_VAR, uri)
+    return uri

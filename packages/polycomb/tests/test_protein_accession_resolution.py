@@ -12,7 +12,10 @@ import lancedb
 import pytest
 
 from polycomb.metadata_table import configure_reference_db, initialize_reference_db
-from polycomb.proteins import _is_uniprot_accession, resolve_proteins
+
+# The reference-DB path, which serves organisms without Ensembl tables.
+from polycomb.proteins import _is_uniprot_accession
+from polycomb.proteins import _reference_db_resolve_proteins as resolve_proteins
 
 PROTEIN_ROWS = [
     {

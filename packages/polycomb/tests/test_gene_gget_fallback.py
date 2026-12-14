@@ -3,7 +3,8 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-from polycomb.genes import resolve_genes
+# The reference-DB + gget path, which serves organisms without Ensembl tables.
+from polycomb.genes import _reference_db_resolve_genes as resolve_genes
 from polycomb.metadata_table import configure_reference_db
 
 

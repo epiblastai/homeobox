@@ -62,7 +62,9 @@ def _mock_empty_ols(monkeypatch) -> None:
     monkeypatch.setattr(ontologies, "get_ols_term", lambda *args, **kwargs: None)
 
 
-def test_registered_resolvers_return_reports_without_reference_db(tmp_path, monkeypatch) -> None:
+def test_registered_resolvers_return_reports_without_reference_db(
+    tmp_path, monkeypatch, ensembl_db
+) -> None:
     _mock_guide_fallback(monkeypatch)
     _mock_empty_gget(monkeypatch)
     _mock_empty_ols(monkeypatch)
@@ -74,7 +76,9 @@ def test_registered_resolvers_return_reports_without_reference_db(tmp_path, monk
         assert report.total == 1
 
 
-def test_registered_resolvers_return_reports_with_empty_reference_db(tmp_path, monkeypatch) -> None:
+def test_registered_resolvers_return_reports_with_empty_reference_db(
+    tmp_path, monkeypatch, ensembl_db
+) -> None:
     _mock_guide_fallback(monkeypatch)
     _mock_empty_gget(monkeypatch)
     _mock_empty_ols(monkeypatch)
