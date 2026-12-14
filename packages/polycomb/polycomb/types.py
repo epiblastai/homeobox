@@ -87,6 +87,9 @@ class CellLineResolution(Resolution):
     disease: str | None = None  # e.g., "Cervical adenocarcinoma"
     sex: str | None = None
     category: str | None = None  # e.g., "Cancer cell line"
+    # Why Cellosaurus flags the line (misidentified, contaminated, ...), if it does.
+    problematic: str | None = None
+    cellosaurus_release: str | None = None  # Cellosaurus release of the reference tables used
 
 
 @dataclass

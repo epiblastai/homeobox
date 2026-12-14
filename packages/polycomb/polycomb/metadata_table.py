@@ -1,9 +1,9 @@
 """LanceModel schemas and DB helpers for self-hosted reference databases.
 
 Tables: organisms, genomic features, genomic feature aliases, ontology terms,
-proteins, protein aliases, guide RNAs, cell lines, and cell line synonyms.
-(Molecules resolve against the PubChem tables instead: see
-``polycomb.pubchem_tables``.)
+proteins, protein aliases, and guide RNAs. (Molecules and cell lines resolve
+against their own tables instead: see ``polycomb.pubchem_tables`` and
+``polycomb.cellosaurus_tables``.)
 Stored in a single LanceDB at ``~/.cache/polycomb/reference_db/`` by default,
 or at the path configured in ``~/.polycomb/config.json``.
 """
@@ -24,8 +24,6 @@ ONTOLOGY_TERMS_TABLE = "ontology_terms"
 PROTEINS_TABLE = "proteins"
 PROTEIN_ALIASES_TABLE = "protein_aliases"
 GUIDE_RNAS_TABLE = "guide_rnas"
-CELL_LINES_TABLE = "cell_lines"
-CELL_LINE_SYNONYMS_TABLE = "cell_line_synonyms"
 
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".polycomb", "config.json")
 DEFAULT_REFERENCE_DB_PATH = os.path.join(
@@ -289,69 +287,6 @@ class GuideRnaRecord(LanceModel):
     alternatives: str | None = None
 
 
-class CellLineRecord(LanceModel):
-    """One row per Cellosaurus cell line entry.
-
-    Parameters
-    ----------
-    cellosaurus_id:
-        Primary accession, e.g. ``"CVCL_0030"`` for HeLa.
-    cell_line_name:
-        Cell line name from the ID line, e.g. ``"HeLa"``.
-    species:
-        Species name from the OX line, e.g. ``"Homo sapiens"``.
-    ncbi_taxonomy_id:
-        NCBI Taxonomy ID from the OX line, e.g. ``9606``.
-    disease:
-        Disease name from the DI line, e.g. ``"Cervical adenocarcinoma"``.
-    sex:
-        Sex from the SX line, e.g. ``"Female"``.
-    category:
-        Cell line category from the CA line,
-        e.g. ``"Cancer cell line"``, ``"Hybridoma"``.
-    cross_references:
-        Pipe-delimited cross-references from DR lines,
-        e.g. ``"BTO:BTO:0000567 | CLO:CLO_0003684 | ATCC:CCL-2"``.
-    """
-
-    cellosaurus_id: str
-    cell_line_name: str
-    species: str | None = None
-    ncbi_taxonomy_id: int | None = None
-    disease: str | None = None
-    sex: str | None = None
-    category: str | None = None
-    cross_references: str | None = None
-
-
-class CellLineSynonymRecord(LanceModel):
-    """Flattened synonym table for fast cell line name lookup.
-
-    The ``synonym`` column is lowercased at ingestion time so that lookups
-    can use a case-insensitive exact match.
-
-    Parameters
-    ----------
-    synonym:
-        Lowercased synonym string for case-insensitive exact match.
-    synonym_original:
-        Original casing of the synonym.
-    cellosaurus_id:
-        FK to ``CellLineRecord.cellosaurus_id``.
-    is_primary_name:
-        ``True`` if this synonym is the cell line name from the ID line.
-    source:
-        Origin of the synonym: ``"name"``, ``"synonym"``, or
-        ``"secondary_accession"``.
-    """
-
-    synonym: str
-    synonym_original: str
-    cellosaurus_id: str
-    is_primary_name: bool
-    source: str
-
-
 REFERENCE_TABLE_SCHEMAS: dict[str, type[LanceModel]] = {
     ORGANISMS_TABLE: OrganismRecord,
     GENOMIC_FEATURES_TABLE: GenomicFeatureRecord,
@@ -360,8 +295,6 @@ REFERENCE_TABLE_SCHEMAS: dict[str, type[LanceModel]] = {
     PROTEINS_TABLE: ProteinRecord,
     PROTEIN_ALIASES_TABLE: ProteinAliasRecord,
     GUIDE_RNAS_TABLE: GuideRnaRecord,
-    CELL_LINES_TABLE: CellLineRecord,
-    CELL_LINE_SYNONYMS_TABLE: CellLineSynonymRecord,
 }
 
 
