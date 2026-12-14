@@ -218,6 +218,12 @@ def test_add_verifies_connection(capsys, atlas_dir, tmp_path):
     assert run(capsys, "add", "bad", str(empty), "--no-verify")[0] == 0
 
 
+def test_config_roundtrip_unicode():
+    entry = AtlasEntry("a", "data/🌍", options={"label🔬": "sample\x7f"})
+    parsed = tomllib.loads(dump_config({"a": entry}))
+    assert parsed["atlas"]["a"] == {"uri": entry.uri, "options": entry.options}
+
+
 def test_config_roundtrip_quotes_keys():
     entries = {"a": AtlasEntry("a", 'uri "q"', options={"weird key": "v\n"}, secrets={"k": "s"})}
     parsed = tomllib.loads(dump_config(entries))

@@ -75,7 +75,7 @@ def load_config() -> dict[str, AtlasEntry]:
     if not path.exists():
         return {}
     try:
-        document = tomllib.loads(path.read_text())
+        document = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as e:
         raise HoxError(f"{path}: invalid TOML: {e}") from e
     entries: dict[str, AtlasEntry] = {}
@@ -93,12 +93,12 @@ def load_config() -> dict[str, AtlasEntry]:
 
 
 def _key(key: str) -> str:
-    return key if NAME_RE.match(key) else json.dumps(key)
+    return key if NAME_RE.match(key) else _value(key)
 
 
 def _value(value: str) -> str:
-    # JSON string escapes are a subset of TOML basic-string escapes.
-    return json.dumps(value)
+    # TOML rejects JSON surrogate pairs and requires DEL to be escaped.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def dump_config(entries: dict[str, AtlasEntry]) -> str:
@@ -122,7 +122,7 @@ def save_config(entries: dict[str, AtlasEntry]) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config.")
     try:
         os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(dump_config(entries))
         os.replace(tmp, path)
     except BaseException:
