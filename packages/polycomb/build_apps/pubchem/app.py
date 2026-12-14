@@ -36,9 +36,9 @@ secret = modal.Secret.from_name("huggingface-secret", required_keys=["HF_TOKEN"]
     secrets=[secret],
     cpu=8,
     memory=64 * 1024,
-    # About 13 GB of downloads, the previous snapshots downloaded from the Hub,
-    # and the new one written beside them.
-    ephemeral_disk=300 * 1024,
+    # Modal's minimum request. The build needs about 13 GB of downloads, plus
+    # the kept snapshots downloaded from the Hub and the new one beside them.
+    ephemeral_disk=512 * 1024,
     timeout=6 * 60 * 60,
     # Monthly. A run is skipped when the repo already holds the latest snapshot.
     schedule=modal.Cron("0 6 1 * *"),
