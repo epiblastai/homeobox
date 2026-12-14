@@ -35,7 +35,8 @@ secret = modal.Secret.from_name("huggingface-secret", required_keys=["HF_TOKEN"]
     image=image,
     secrets=[secret],
     cpu=8,
-    memory=64 * 1024,
+    # The first build (2026-12) peaked at 16-20 GB.
+    memory=32 * 1024,
     # Modal's minimum request. The build needs about 13 GB of downloads, plus
     # the kept snapshots downloaded from the Hub and the new one beside them.
     ephemeral_disk=512 * 1024,
