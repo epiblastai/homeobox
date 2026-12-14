@@ -1,6 +1,6 @@
 import pytest
 
-from polycomb import ensembl_tables, pubchem_tables
+from polycomb import cellosaurus_tables, ensembl_tables, pubchem_tables
 from polycomb.resolvers import backends
 from tests.build_apps.ensembl_fixtures import DATABASE, ENTRIES, write_dump
 
@@ -26,6 +26,14 @@ def _no_remote_pubchem_tables(tmp_path, monkeypatch):
     ``pubchem_db``."""
     monkeypatch.setenv(pubchem_tables.URI_VAR, str(tmp_path / "no_pubchem_tables"))
     monkeypatch.delenv(pubchem_tables.STORAGE_OPTIONS_VAR, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_remote_cellosaurus_tables(tmp_path, monkeypatch):
+    """Keep the Cellosaurus tables off Hugging Face: a test that needs them uses
+    ``cellosaurus_db``."""
+    monkeypatch.setenv(cellosaurus_tables.URI_VAR, str(tmp_path / "no_cellosaurus_tables"))
+    monkeypatch.delenv(cellosaurus_tables.STORAGE_OPTIONS_VAR, raising=False)
 
 
 @pytest.fixture
@@ -71,4 +79,17 @@ def pubchem_db(tmp_path, monkeypatch):
     uri = str(tmp_path / "pubchem_db")
     build.write(build.connect(uri), RELEASE, table_rows(), log=lambda *_: None)
     monkeypatch.setenv(pubchem_tables.URI_VAR, uri)
+    return uri
+
+
+@pytest.fixture
+def cellosaurus_db(tmp_path, monkeypatch):
+    """Cellosaurus tables holding the fixture entries (release 57.0), set in the environment."""
+    from build_apps.cellosaurus import build
+    from tests.build_apps.cellosaurus_fixtures import write_file
+
+    uri = str(tmp_path / "cellosaurus_db")
+    release, tables, meta = build.build(write_file(tmp_path / "cellosaurus.txt"))
+    build.write(build.connect(uri), release, tables, meta, log=lambda *_: None)
+    monkeypatch.setenv(cellosaurus_tables.URI_VAR, uri)
     return uri

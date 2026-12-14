@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from typing import Any
 
 from polycomb.metadata_table import (
-    CELL_LINE_SYNONYMS_TABLE,
     DEFAULT_REFERENCE_DB_PATH,
     GENOMIC_FEATURE_ALIASES_TABLE,
     GENOMIC_FEATURES_TABLE,
@@ -26,7 +25,6 @@ FTS_INDEXES = [
     (ONTOLOGY_TERMS_TABLE, "synonyms"),
     (GENOMIC_FEATURE_ALIASES_TABLE, "alias"),
     (PROTEIN_ALIASES_TABLE, "alias"),
-    (CELL_LINE_SYNONYMS_TABLE, "synonym"),
 ]
 
 SCALAR_INDEXES = [
@@ -41,7 +39,6 @@ SCALAR_INDEXES = [
     (ONTOLOGY_TERMS_TABLE, "ontology_prefix", "BITMAP"),
     (ONTOLOGY_TERMS_TABLE, "is_obsolete", "BITMAP"),
     (GUIDE_RNAS_TABLE, "organism", "BITMAP"),
-    (CELL_LINE_SYNONYMS_TABLE, "is_primary_name", "BITMAP"),
 ]
 
 

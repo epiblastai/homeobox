@@ -63,7 +63,7 @@ def _mock_empty_ols(monkeypatch) -> None:
 
 
 def test_registered_resolvers_return_reports_without_reference_db(
-    tmp_path, monkeypatch, ensembl_db, pubchem_db
+    tmp_path, monkeypatch, ensembl_db, pubchem_db, cellosaurus_db
 ) -> None:
     _mock_guide_fallback(monkeypatch)
     _mock_empty_gget(monkeypatch)
@@ -77,7 +77,7 @@ def test_registered_resolvers_return_reports_without_reference_db(
 
 
 def test_registered_resolvers_return_reports_with_empty_reference_db(
-    tmp_path, monkeypatch, ensembl_db, pubchem_db
+    tmp_path, monkeypatch, ensembl_db, pubchem_db, cellosaurus_db
 ) -> None:
     _mock_guide_fallback(monkeypatch)
     _mock_empty_gget(monkeypatch)

@@ -10,7 +10,8 @@ Resolution runs on the shared resolver pipeline (see
 1. Standard ontology terms — in-memory name/synonym indices (exact name → 1.0,
    synonym → 0.9, else unresolved).
 2. sex — hardcoded PATO terms.
-3. cell_line — Cellosaurus name/synonym indices with an FTS fuzzy fallback (0.7).
+3. cell_line — the Cellosaurus tables (``polycomb.cellosaurus_tables``): exact
+   names and synonyms, then punctuation-insensitive matches.
 """
 
 import functools
@@ -20,12 +21,8 @@ from enum import StrEnum
 import polars as pl
 from homeobox.util import sql_escape
 
-from polycomb.metadata_table import (
-    CELL_LINE_SYNONYMS_TABLE,
-    CELL_LINES_TABLE,
-    ONTOLOGY_TERMS_TABLE,
-    open_reference_table_or_none,
-)
+from polycomb import cellosaurus_tables
+from polycomb.metadata_table import ONTOLOGY_TERMS_TABLE, open_reference_table_or_none
 from polycomb.ols import OLSTerm, get_ols_term, search_ols
 from polycomb.resolvers import (
     Disambiguation,
@@ -126,20 +123,6 @@ def _empty_ontology_terms_df() -> pl.DataFrame:
     )
 
 
-def _empty_cell_lines_df() -> pl.DataFrame:
-    return pl.DataFrame(
-        schema={
-            "cellosaurus_id": pl.Utf8,
-            "cell_line_name": pl.Utf8,
-            "species": pl.Utf8,
-            "ncbi_taxonomy_id": pl.Int64,
-            "disease": pl.Utf8,
-            "sex": pl.Utf8,
-            "category": pl.Utf8,
-        }
-    )
-
-
 @functools.lru_cache(maxsize=32)
 def _load_ontology_terms(prefix: str) -> pl.DataFrame:
     """Load all non-obsolete terms for a given ontology prefix. Cached."""
@@ -184,91 +167,6 @@ def _build_synonym_index(prefix: str) -> dict[str, tuple[str, str, str]]:
             if key not in index:
                 index[key] = (row["ontology_term_id"], row["name"], syn_stripped)
     return index
-
-
-@functools.lru_cache(maxsize=1)
-def _load_cell_lines() -> pl.DataFrame:
-    """Load all cell lines from the reference DB. Cached."""
-    table = open_reference_table_or_none(CELL_LINES_TABLE)
-    if table is None:
-        return _empty_cell_lines_df()
-    return (
-        table.search()
-        .select(
-            [
-                "cellosaurus_id",
-                "cell_line_name",
-                "species",
-                "ncbi_taxonomy_id",
-                "disease",
-                "sex",
-                "category",
-            ]
-        )
-        .to_polars()
-    )
-
-
-@functools.lru_cache(maxsize=1)
-def _build_cell_line_name_index() -> dict[str, str]:
-    """Build lowercased cell line name → cellosaurus_id index."""
-    df = _load_cell_lines()
-    index: dict[str, str] = {}
-    for row in df.iter_rows(named=True):
-        key = row["cell_line_name"].strip().lower()
-        if key not in index:
-            index[key] = row["cellosaurus_id"]
-    return index
-
-
-@functools.lru_cache(maxsize=1)
-def _build_cell_line_synonym_index() -> dict[str, str]:
-    """Build lowercased synonym → cellosaurus_id index (non-primary names only)."""
-    table = open_reference_table_or_none(CELL_LINE_SYNONYMS_TABLE)
-    if table is None:
-        return {}
-    df = (
-        table.search()
-        .where("is_primary_name = false", prefilter=True)
-        .select(["synonym", "cellosaurus_id"])
-        .to_polars()
-    )
-    index: dict[str, str] = {}
-    for row in df.iter_rows(named=True):
-        key = row["synonym"]  # already lowercased at ingestion
-        if key not in index:
-            index[key] = row["cellosaurus_id"]
-    return index
-
-
-@functools.lru_cache(maxsize=1)
-def _build_cell_line_record_lookup() -> dict[str, dict]:
-    """Build cellosaurus_id → row dict for fast metadata retrieval."""
-    df = _load_cell_lines()
-    return {row["cellosaurus_id"]: row for row in df.iter_rows(named=True)}
-
-
-def _make_cell_line_resolution(
-    input_value: str,
-    cellosaurus_id: str,
-    confidence: float,
-    source: str,
-    record_lookup: dict[str, dict],
-) -> CellLineResolution:
-    """Build a CellLineResolution from a matched cellosaurus_id."""
-    rec = record_lookup.get(cellosaurus_id, {})
-    return CellLineResolution(
-        input_value=input_value,
-        resolved_value=rec.get("cell_line_name"),
-        confidence=confidence,
-        source=source,
-        cellosaurus_id=cellosaurus_id,
-        cell_line_name=rec.get("cell_line_name"),
-        species=rec.get("species"),
-        disease=rec.get("disease"),
-        sex=rec.get("sex"),
-        category=rec.get("category"),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -459,80 +357,6 @@ class OLSFallback:
         )
 
 
-class CellLineLookup:
-    """Cellosaurus name (1.0) then synonym (0.9) index lookup."""
-
-    def lookup(self, keys: list[str], ctx: ResolverContext) -> dict[str, LookupHit | None]:
-        name_index = _build_cell_line_name_index()
-        synonym_index = _build_cell_line_synonym_index()
-
-        hits: dict[str, LookupHit | None] = {}
-        for key in keys:
-            if not key:
-                hits[key] = None  # empty input: no lookup, no FTS (see fallback guard)
-            elif key in name_index:
-                candidate = {
-                    "cellosaurus_id": name_index[key],
-                    "confidence": 1.0,
-                    "source": "reference_db",
-                }
-                hits[key] = LookupHit(key=key, candidates=[candidate], source="reference_db")
-            elif key in synonym_index:
-                candidate = {
-                    "cellosaurus_id": synonym_index[key],
-                    "confidence": 0.9,
-                    "source": "reference_db_synonym",
-                }
-                hits[key] = LookupHit(
-                    key=key, candidates=[candidate], source="reference_db_synonym"
-                )
-            else:
-                hits[key] = None
-        return hits
-
-
-class CellLineFTSFallback:
-    """Fallback: full-text fuzzy search over the synonym table (confidence 0.7)."""
-
-    def try_resolve(
-        self, key: str, original: str, ctx: ResolverContext
-    ) -> CellLineResolution | None:
-        if not original.strip():
-            return None  # empty input stays unresolved
-        record_lookup = _build_cell_line_record_lookup()
-        fts_table = open_reference_table_or_none(CELL_LINE_SYNONYMS_TABLE)
-        if fts_table is None:
-            return None
-        try:
-            fts_results = fts_table.search(original.strip(), query_type="fts").limit(5).to_polars()
-        except Exception:
-            return None
-        if fts_results.is_empty():
-            return None
-        top_id = fts_results.row(0, named=True)["cellosaurus_id"]
-        return _make_cell_line_resolution(original, top_id, 0.7, "reference_db_fts", record_lookup)
-
-
-class CellLineResultBuilder:
-    """Build a ``CellLineResolution`` from a matched cellosaurus_id, or a stub."""
-
-    def build(
-        self, key: str, original: str, picked: Disambiguation | None, ctx: ResolverContext
-    ) -> CellLineResolution:
-        if picked is None or picked.chosen is None:
-            return CellLineResolution(
-                input_value=original, resolved_value=None, confidence=0.0, source="none"
-            )
-        chosen = picked.chosen
-        return _make_cell_line_resolution(
-            original,
-            chosen["cellosaurus_id"],
-            chosen["confidence"],
-            chosen["source"],
-            _build_cell_line_record_lookup(),
-        )
-
-
 ontology_term_pipeline: ResolverPipeline[OntologyResolution] = ResolverPipeline(
     tool="resolve_ontology_terms",
     result_builder=OntologyResultBuilder(),
@@ -550,10 +374,11 @@ sex_pipeline: ResolverPipeline[OntologyResolution] = ResolverPipeline(
 
 cell_line_pipeline: ResolverPipeline[CellLineResolution] = ResolverPipeline(
     tool="resolve_cell_lines",
-    result_builder=CellLineResultBuilder(),
-    preprocessor=_strip_lower,
-    local_lookup=CellLineLookup(),
-    fallbacks=[CellLineFTSFallback()],
+    result_builder=cellosaurus_tables.ResultBuilder(),
+    preprocessor=cellosaurus_tables.key,
+    local_lookup=cellosaurus_tables.SynonymLookup(),
+    disambiguator=cellosaurus_tables.CellLineDisambiguator(),
+    enricher=cellosaurus_tables.CellLineEnricher(),
 )
 
 
@@ -578,20 +403,12 @@ ENTITY_TO_TOOL: dict[OntologyEntity, str] = {
 
 _ENTITY_DESCRIPTIONS: dict[OntologyEntity, str] = {
     OntologyEntity.SEX: "Hardcoded PATO sex terms.",
-    OntologyEntity.CELL_LINE: (
-        "Reference DB Cellosaurus names and synonyms, then full-text search (0.7)."
-    ),
 }
 
 
 def _register_builtin_ontology_backend(entity: OntologyEntity) -> None:
     tool = ENTITY_TO_TOOL[entity]
-    if entity == OntologyEntity.SEX:
-        pipeline: ResolverPipeline = sex_pipeline
-    elif entity == OntologyEntity.CELL_LINE:
-        pipeline = cell_line_pipeline
-    else:
-        pipeline = ontology_term_pipeline
+    pipeline = sex_pipeline if entity == OntologyEntity.SEX else ontology_term_pipeline
 
     def resolve(values: list[str], *, organism: str | None = None) -> ResolutionReport:
         return pipeline.resolve(values, tool=tool, organism=organism, extras={"entity": entity})
@@ -604,7 +421,29 @@ def _register_builtin_ontology_backend(entity: OntologyEntity) -> None:
 
 
 for _entity in OntologyEntity:
-    _register_builtin_ontology_backend(_entity)
+    if _entity != OntologyEntity.CELL_LINE:
+        _register_builtin_ontology_backend(_entity)
+
+
+def _builtin_resolve_cell_lines(
+    values: list[str], *, organism: str | None = None, snapshot: str | None = None
+) -> ResolutionReport:
+    """Built-in backend: the Cellosaurus tables."""
+    extras = cellosaurus_tables.extras(snapshot) if values else {}
+    return cell_line_pipeline.resolve(values, tool="resolve_cell_lines", extras=extras)
+
+
+register_builtin(
+    Backend(
+        tool="resolve_cell_lines",
+        resolve=_builtin_resolve_cell_lines,
+        description=(
+            "Cellosaurus tables (hf://datasets/epiblastai/polycomb-cellosaurus): names, "
+            "accessions and synonyms, exactly, then with punctuation and spaces ignored."
+        ),
+        options=frozenset({"snapshot"}),
+    )
+)
 
 
 def _run_ontology_backend(
@@ -644,7 +483,8 @@ def resolve_ontology_terms(
         Minimum fuzzy match score (0-1) to accept a match. Currently unused
         since resolution is exact name/synonym only, kept for API compatibility.
     **options
-        Backend-specific options. The built-in backends accept none.
+        Backend-specific options. The built-in cell line backend accepts
+        ``snapshot`` (see ``resolve_cell_lines``); the others accept none.
 
     Returns
     -------
@@ -702,7 +542,12 @@ def resolve_assays(values: list[str], **options) -> ResolutionReport:
 
 
 def resolve_cell_lines(values: list[str], **options) -> ResolutionReport:
-    """Resolve cell line names to Cellosaurus cell line records."""
+    """Resolve cell line names to Cellosaurus cell line records.
+
+    The built-in backend reads the Cellosaurus tables (see
+    ``polycomb.cellosaurus_tables``) and accepts ``snapshot``, a build of them
+    to pin to, e.g. ``"cellosaurus-57.0"``. Default: the latest build.
+    """
     return _run_ontology_backend(OntologyEntity.CELL_LINE, values, options)
 
 

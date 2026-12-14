@@ -38,7 +38,7 @@ The entry point is a zero-argument function returning a list of `Backend`s. A `B
 
 The stages are defined as small protocols — `Preprocessor`, `LocalLookup`, `Disambiguator`, `ResultBuilder`, `Enricher`, `Fallback`, `CacheSink` — so a new entity type is assembled from these parts rather than written from scratch. The shared parts live in `polycomb.resolvers` (e.g. `AliasLookup`, `CanonicalAliasDisambiguator`).
 
-A resolution carries the chosen identifier, a `confidence` (1.0 for an exact local hit, lower for fuzzy or API matches, 0.0 for unresolved), a `source` recording provenance (`lancedb`, `pubchem`, `reference_db_fts`, …), and `alternatives` — viable candidates not chosen. A result is **ambiguous** when `alternatives` is non-empty. Unresolved inputs are returned as stubs (`resolved_value=None`, `confidence=0.0`, `source="none"`) rather than dropped, so every input maps to an output.
+A resolution carries the chosen identifier, a `confidence` (1.0 for an exact local hit, lower for fuzzy or API matches, 0.0 for unresolved), a `source` recording provenance (`lancedb`, `pubchem`, `cellosaurus_tables:synonym`, …), and `alternatives` — viable candidates not chosen. A result is **ambiguous** when `alternatives` is non-empty. Unresolved inputs are returned as stubs (`resolved_value=None`, `confidence=0.0`, `source="none"`) rather than dropped, so every input maps to an output.
 
 ## The reference database (LanceDB cache)
 
@@ -50,10 +50,9 @@ Resolution is backed by a LanceDB **reference database** — a set of tables tha
 | `genomic_features` / `genomic_feature_aliases` | Gene records and their aliases |
 | `proteins` / `protein_aliases` | Protein records and aliases |
 | `ontology_terms` | Unified ontology terms (cell types, tissues, diseases, …) |
-| `cell_lines` / `cell_line_synonyms` | Cellosaurus cell-line records and aliases |
 | `guide_rnas` | Guide-RNA resolution cache |
 
-Ontology and cell-line lookups load their tables into in-memory name/synonym indices (cached with `lru_cache`) for fuzzy matching; the others query LanceDB directly.
+Ontology lookups load their table into in-memory name/synonym indices (cached with `lru_cache`); the others query LanceDB directly. Cell lines resolve against the Cellosaurus tables instead (`cellosaurus_cell_lines` / `cellosaurus_synonyms`, built monthly and published to the Hugging Face dataset `epiblastai/polycomb-cellosaurus`; see `polycomb.cellosaurus_tables`).
 
 The `guide_rnas` table is a true **read-write cache**, including a negative cache: guide resolution runs an expensive BLAT alignment, so both successful coordinates **and** misses (`resolved_value=None`) are written back, so a sequence is never aligned twice. After any resolution with external fallbacks, newly resolved values are written back to the reference DB via the pipeline's cache-write stage; a `CacheSink` returning `None` for a record skips persisting it.
 
@@ -71,10 +70,10 @@ When a value misses the local cache, the built-in backends cascade to external s
 | Molecules (smiles) | PubChem tables (`pubchem_compounds` by InChIKey, needs RDKit) | RDKit canonicalize → PubChem |
 | Molecules (cid) | PubChem tables (`pubchem_compounds`) | PubChem |
 | Guide RNAs | `guide_rnas` cache | UCSC BLAT → Ensembl overlap annotation |
-| Cell lines | `cell_lines` / synonyms | LanceDB full-text search |
+| Cell lines | Cellosaurus tables (`cellosaurus_synonyms`, on Hugging Face): exact, then ignoring punctuation and spaces | *(none — local only)* |
 | Ontology terms | `ontology_terms` indices | OLS |
 
-Default rate limits are set per endpoint (e.g. PubChem 5/s, Ensembl 15/s, UniProt 10/s, mygene 10/s, OLS 10/s, NCBI 3/s, UCSC BLAT 1/s). External libraries used include `pubchempy`, `gget` (BLAT), `mygene`, and REST calls to Ensembl, ChEMBL, OLS, and Cellosaurus.
+Default rate limits are set per endpoint (e.g. PubChem 5/s, Ensembl 15/s, UniProt 10/s, mygene 10/s, OLS 10/s, NCBI 3/s, UCSC BLAT 1/s). External libraries used include `pubchempy`, `gget` (BLAT), `mygene`, and REST calls to Ensembl, ChEMBL, and OLS.
 
 ## Resolver entrypoints
 
@@ -91,7 +90,7 @@ Each function takes a `list[str]` of values and returns a `ResolutionReport`. Al
 | `resolve_diseases(values)` | `MONDO:` term | |
 | `resolve_organisms(values)` | `NCBITaxon:` term | |
 | `resolve_assays(values)` | `EFO:` term | |
-| `resolve_cell_lines(values)` | Cellosaurus ID (+ species, disease, …) | |
+| `resolve_cell_lines(values)` | Cellosaurus ID (+ species, disease, …) | Option `snapshot` pins a build, e.g. `cellosaurus-57.0`. Flags problematic lines in `problematic`. |
 | `resolve_development_stages(values, organism=None)` | `HsapDv:` / `MmusDv:` term | Pass `organism` to pick the ontology. |
 | `resolve_ethnicities(values)` | `HANCESTRO:` term | |
 | `resolve_sexes(values)` | `PATO:` term | Hardcoded terms. |
