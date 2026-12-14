@@ -4,7 +4,9 @@ from types import SimpleNamespace
 import pandas as pd
 
 from polycomb.metadata_table import configure_reference_db
-from polycomb.proteins import resolve_proteins
+
+# The reference-DB + gget path, which serves organisms without Ensembl tables.
+from polycomb.proteins import _reference_db_resolve_proteins as resolve_proteins
 
 
 def test_resolve_proteins_uses_gget_info_ensembl_id_fallback(tmp_path, monkeypatch) -> None:
