@@ -15,7 +15,7 @@ from pathlib import Path
 
 import polars as pl
 
-from .download import download, get
+from ..download import download, get
 from .tables import GENE_ALIAS_TIERS
 
 FTP = "https://ftp.ensembl.org/pub"
