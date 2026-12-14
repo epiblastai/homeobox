@@ -39,7 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --package polycomb --extra dev
+      # build-apps: the build app tests import huggingface_hub.
+      - run: uv sync --package polycomb --extra dev --group build-apps
       # polycomb imports homeobox, which is a maturin (Rust) extension, so it
       # must be compiled into the workspace venv before the tests can import it.
       - uses: PyO3/maturin-action@v1

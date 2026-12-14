@@ -1,4 +1,4 @@
-"""HTTP downloads with patient retries: EBI's servers regularly refuse connections."""
+"""HTTP downloads with patient retries: EBI's and NCBI's servers regularly refuse connections."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def session() -> requests.Session:
     )
     s = requests.Session()
     s.mount("https://", HTTPAdapter(max_retries=retry))
-    s.headers["User-Agent"] = "metadata-servers-reference-tables"
+    s.headers["User-Agent"] = "polycomb-build-apps"
     return s
 
 

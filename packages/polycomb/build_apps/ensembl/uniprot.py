@@ -11,7 +11,7 @@ from typing import Any
 
 import polars as pl
 
-from .download import get
+from ..download import get
 from .tables import Organism
 
 REST = "https://rest.uniprot.org/uniprotkb"
