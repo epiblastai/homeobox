@@ -38,7 +38,12 @@ def test_symbol(ensembl_db):
     r = resolve_gene("tp53")
     assert (r.resolved_value, r.symbol, r.ncbi_gene_id) == ("ENSG00000141510", "TP53", 7157)
     assert (r.confidence, r.source, r.alternatives) == (1.0, "ensembl:symbol", [])
-    assert r.organism == "human"
+    assert (r.organism, r.ensembl_release) == ("human", 116)
+
+
+def test_unresolved_results_record_the_release(ensembl_db):
+    assert resolve_gene("nope").ensembl_release == 116
+    assert resolve_protein("nope").uniprot_release == "2026_04"
 
 
 def test_synonym_prefers_primary_assembly(ensembl_db):
@@ -82,6 +87,7 @@ def test_proteins(ensembl_db):
         "TP53",
     )
     assert (r.sequence, r.sequence_length, r.confidence) == ("MEEPQ", 5, 1.0)
+    assert r.uniprot_release == "2026_04"
     assert resolve_protein("P04637-2").resolved_value == "P04637"
     assert resolve_protein("ENSP00000269305.4").resolved_value == "P04637"
     assert resolve_protein("p53").source == "uniprot:gene_synonym"
@@ -104,9 +110,10 @@ def test_snapshot_pins_every_table(make_snapshot, ensembl_db):
     build.write(build.connect(ensembl_db), newer, log=lambda _: None)
 
     r = resolve_gene("SHARED")
-    assert (r.resolved_value, r.confidence) == ("ENSG00000000006", 0.9)
+    assert (r.resolved_value, r.confidence, r.ensembl_release) == ("ENSG00000000006", 0.9, 117)
     pinned = resolve_gene("SHARED", snapshot="ensembl-116_uniprot-2026_04")
     assert (pinned.resolved_value, pinned.confidence) == ("ENSG00000000007", 0.7)
+    assert pinned.ensembl_release == 116
     assert resolve_protein("TP53", snapshot="ensembl-116_uniprot-2026_04").sequence == "MEEPQ"
 
 

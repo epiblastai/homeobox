@@ -17,7 +17,9 @@ Configuration, from the environment:
 Matching is exact and case-insensitive. An Ensembl ID, symbol, accession or
 recommended name outranks a synonym. Confidence: 1.0 for one best match by a
 primary name, 0.9 for one best match by a synonym, 0.7 when several targets tie
-for best (the others are listed in ``alternatives``).
+for best (the others are listed in ``alternatives``). Every result, resolved or
+not, records the release it was checked against: ``ensembl_release`` for genes,
+``uniprot_release`` for proteins.
 """
 
 from __future__ import annotations
@@ -104,6 +106,12 @@ def _open(name: str, snapshot: str | None):
     if snapshot is not None:
         table.checkout(snapshot)
     return table
+
+
+def _build_info(table, key: str) -> str | None:
+    """A value the build recorded in the table's schema metadata."""
+    value = (table.schema.metadata or {}).get(key.encode())
+    return value.decode() if value else None
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +230,7 @@ class GeneResultBuilder:
                 confidence=0.0,
                 source="none",
                 organism=ctx.organism,
+                ensembl_release=ctx.extras.get("release"),
             )
         return GeneResolution(
             input_value=original,
@@ -233,6 +242,7 @@ class GeneResultBuilder:
             symbol=row["symbol"],
             organism=ctx.organism,
             ncbi_gene_id=row["ncbi_gene_id"],
+            ensembl_release=ctx.extras["release"],
         )
 
 
@@ -248,6 +258,7 @@ class ProteinResultBuilder:
                 confidence=0.0,
                 source="none",
                 organism=ctx.organism,
+                uniprot_release=ctx.extras.get("release"),
             )
         return ProteinResolution(
             input_value=original,
@@ -259,6 +270,7 @@ class ProteinResultBuilder:
             gene_name=row["gene_name"],
             protein_name=row["protein_name"],
             organism=ctx.organism,
+            uniprot_release=ctx.extras["release"],
         )
 
 
@@ -327,7 +339,10 @@ def resolve_genes(
 ) -> ResolutionReport:
     extras = _extras(organism, input_type)
     if values:
-        extras["aliases"] = _open(GENE_ALIASES, snapshot)
+        aliases = _open(GENE_ALIASES, snapshot)
+        release = _build_info(aliases, "ensembl_release")
+        extras["aliases"] = aliases
+        extras["release"] = int(release) if release else None
     return gene_pipeline.resolve(values, organism=organism, extras=extras)
 
 
@@ -338,7 +353,8 @@ def resolve_proteins(
     if values:
         aliases = _open(PROTEIN_ALIASES, snapshot)
         if snapshot is None:  # read sequences from the same build as the aliases
-            snapshot = (aliases.schema.metadata or {}).get(b"snapshot", b"").decode() or None
+            snapshot = _build_info(aliases, "snapshot")
         extras["aliases"] = aliases
+        extras["release"] = _build_info(aliases, "uniprot_release")
         extras["proteins"] = _open(PROTEINS, snapshot)
     return protein_pipeline.resolve(values, organism=organism, extras=extras)
