@@ -1,38 +1,17 @@
-"""Gene name/ID resolution against local LanceDB reference tables.
+"""Gene symbol and Ensembl ID resolution.
 
-Primary resolution path uses local LanceDB tables (organisms, genomic_features,
-genomic_feature_aliases) for fast, offline, deterministic resolution. The mygene
-and ensembl REST utilities are retained as standalone helpers for enrichment.
-
-Two input lanes run on the shared resolver pipeline (see
-``specs/resolver-framework.md``): symbols resolve through the alias table with
-canonical disambiguation (shared with proteins), while Ensembl IDs resolve
-directly against the features table, partitioned by the organism detected from
-each ID's prefix.
+Human and mouse resolve against the Ensembl reference tables (see
+``polycomb.ensembl_tables``). Other organisms go straight to Ensembl through
+gget, in two lanes on the shared resolver pipeline: symbols through
+``gget.search`` and Ensembl IDs through ``gget.info``.
 """
 
 import re
-from collections import defaultdict
 from typing import Literal
 
-import polars as pl
-from homeobox.util import sql_escape
-
 from polycomb import ensembl_tables
-from polycomb.metadata_table import (
-    GENOMIC_FEATURE_ALIASES_TABLE,
-    GENOMIC_FEATURES_TABLE,
-    ORGANISMS_TABLE,
-    open_reference_table_or_none,
-)
-from polycomb.resolvers import (
-    AliasLookup,
-    CanonicalAliasDisambiguator,
-    Disambiguation,
-    LookupHit,
-    ResolverContext,
-    ResolverPipeline,
-)
+from polycomb.metadata_table import ORGANISMS_TABLE, open_reference_table_or_none
+from polycomb.resolvers import Disambiguation, ResolverContext, ResolverPipeline
 from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import GeneResolution, ResolutionReport
 
@@ -43,6 +22,9 @@ _ACCESSION_PLACEHOLDER_RE = re.compile(r"^[A-Z]{2}\d{6}\.\d+$")
 
 # Riken clone symbols from mouse datasets (e.g., 1700049J03Rik, 2410002F23Rik)
 _RIKEN_CLONE_RE = re.compile(r"^\d+[A-Z]\d+Rik$")
+
+# A scientific name in gget's form: genus_species, optionally a subspecies.
+_BINOMIAL_RE = re.compile(r"^[a-z]+(_[a-z]+)+$")
 
 _FALLBACK_SPECIES_BY_ORGANISM = {
     "human": "homo_sapiens",
@@ -70,17 +52,6 @@ def is_placeholder_symbol(symbol: str) -> bool:
 _organism_list: list[dict] | None = None
 _organism_by_common: dict[str, dict] | None = None
 _organism_by_scientific: dict[str, dict] | None = None
-
-
-def _empty_features_df() -> pl.DataFrame:
-    return pl.DataFrame(
-        schema={
-            "ensembl_gene_id": pl.Utf8,
-            "symbol": pl.Utf8,
-            "ncbi_gene_id": pl.Int64,
-            "organism": pl.Utf8,
-        }
-    )
 
 
 def _load_all_organisms() -> list[dict]:
@@ -121,10 +92,19 @@ def _try_get_organism_record(organism: str) -> dict | None:
 
 
 def _scientific_name_for_organism(organism: str) -> str | None:
+    """The scientific name gget expects (``"danio_rerio"``), or None if unknown.
+
+    Common names need a row in the organisms table (human and mouse are built
+    in); a scientific name such as ``"danio_rerio"`` or ``"Danio rerio"`` is
+    used as given.
+    """
     record = _try_get_organism_record(organism)
     if record is not None:
         return record["scientific_name"]
-    return _FALLBACK_SPECIES_BY_ORGANISM.get(organism.lower())
+    name = organism.strip().lower().replace(" ", "_")
+    if name in _FALLBACK_SPECIES_BY_ORGANISM:
+        return _FALLBACK_SPECIES_BY_ORGANISM[name]
+    return name if _BINOMIAL_RE.match(name) else None
 
 
 # ---------------------------------------------------------------------------
@@ -160,38 +140,6 @@ def _synonyms_contain(value, key: str) -> bool:
     return key in {str(item).lower() for item in value}
 
 
-def _batch_lookup_features(ensembl_gene_ids: list[str], scientific_name: str) -> pl.DataFrame:
-    """Batch lookup genomic_features by ensembl_gene_id, returning a polars DataFrame."""
-    if not ensembl_gene_ids:
-        return _empty_features_df()
-    table = open_reference_table_or_none(GENOMIC_FEATURES_TABLE)
-    if table is None:
-        return _empty_features_df()
-    frames: list[pl.DataFrame] = []
-    for i in range(0, len(ensembl_gene_ids), 500):
-        batch = ensembl_gene_ids[i : i + 500]
-        in_clause = ", ".join(f"'{sql_escape(eid)}'" for eid in batch)
-        df = (
-            table.search()
-            .where(
-                f"ensembl_gene_id IN ({in_clause}) AND organism = '{sql_escape(scientific_name)}'",
-                prefilter=True,
-            )
-            .select(["ensembl_gene_id", "symbol", "ncbi_gene_id", "organism", "assembly"])
-            .to_polars()
-        )
-        frames.append(df)
-    if not frames:
-        return _empty_features_df()
-    result = pl.concat(frames)
-    # Prefer current assembly over older assemblies when gene exists in multiple
-    if result.height > result.get_column("ensembl_gene_id").n_unique():
-        result = result.sort("assembly", descending=True, nulls_last=True).unique(
-            subset=["ensembl_gene_id"], keep="first"
-        )
-    return result.drop("assembly")
-
-
 def detect_organism_from_ensembl_ids(ids: list[str]) -> dict[str, str]:
     """Infer organism for each Ensembl ID from its prefix.
 
@@ -225,7 +173,7 @@ def detect_organism_from_ensembl_ids(ids: list[str]) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Pipeline stages: symbol lane (alias table + canonical disambiguation)
+# Pipeline stages: other organisms, straight to gget
 # ---------------------------------------------------------------------------
 
 
@@ -234,49 +182,22 @@ def _lowercase(value: str, ctx: ResolverContext) -> str:
     return value.lower()
 
 
-class GeneSymbolResultBuilder:
-    """Build a ``GeneResolution`` from the disambiguated Ensembl gene id."""
+class UnresolvedGeneBuilder:
+    """Build the unresolved stub for an input no fallback could resolve.
+
+    These pipelines have no local lookup, so the builder only ever sees misses.
+    """
 
     def build(
         self, key: str, original: str, picked: Disambiguation | None, ctx: ResolverContext
     ) -> GeneResolution:
-        if picked is None or picked.chosen is None:
-            return GeneResolution(
-                input_value=original,
-                resolved_value=None,
-                confidence=0.0,
-                source="none",
-                organism=ctx.organism,
-            )
-        ensembl_gene_id = picked.chosen["id"]
         return GeneResolution(
             input_value=original,
-            resolved_value=ensembl_gene_id,
-            confidence=picked.confidence,
-            source=picked.source,
-            ensembl_gene_id=ensembl_gene_id,
+            resolved_value=None,
+            confidence=0.0,
+            source="none",
             organism=ctx.organism,
-            alternatives=list(picked.alternatives),
         )
-
-
-class GeneFeatureEnricher:
-    """Fill symbol/ncbi_gene_id for resolved symbols via one batched feature lookup."""
-
-    def enrich(
-        self, results: dict[str, GeneResolution], ctx: ResolverContext
-    ) -> dict[str, GeneResolution]:
-        scientific_name = ctx.extras["scientific_name"]
-        ensembl_ids = [r.ensembl_gene_id for r in results.values() if r.ensembl_gene_id]
-        if ensembl_ids:
-            features_df = _batch_lookup_features(ensembl_ids, scientific_name)
-            feature_map = {row["ensembl_gene_id"]: row for row in features_df.iter_rows(named=True)}
-            for res in results.values():
-                feat = feature_map.get(res.ensembl_gene_id)
-                if feat:
-                    res.symbol = feat["symbol"]
-                    res.ncbi_gene_id = feat["ncbi_gene_id"]
-        return results
 
 
 class GeneSymbolGgetFallback:
@@ -341,83 +262,6 @@ class GeneSymbolGgetFallback:
         )
 
 
-# ---------------------------------------------------------------------------
-# Pipeline stages: Ensembl-ID lane (features table, organism per-ID prefix)
-# ---------------------------------------------------------------------------
-
-
-class GeneEnsemblLookup:
-    """Resolve Ensembl IDs against the features table.
-
-    Each ID's organism is detected from its prefix, so IDs are grouped by
-    organism and each group is queried with its own organism clause (the
-    per-key partition described in the spec). Version suffixes are stripped for
-    the query; the looked-up feature row is the single candidate per ID.
-    """
-
-    def lookup(self, keys: list[str], ctx: ResolverContext) -> dict[str, LookupHit | None]:
-        if not keys:
-            return {}
-
-        id_to_base = {key: key.split(".")[0] for key in keys}
-        detected = detect_organism_from_ensembl_ids(keys)
-
-        groups: dict[str, list[str]] = defaultdict(list)
-        for key in keys:
-            organism = detected.get(key, ctx.organism) or ctx.organism
-            if organism == "unknown":
-                organism = ctx.organism  # fall back to caller-specified organism
-            groups[organism].append(key)
-
-        hits: dict[str, LookupHit | None] = {}
-        for organism, group_keys in groups.items():
-            record = _try_get_organism_record(organism)
-            if record is None:
-                for key in group_keys:
-                    hits[key] = None
-                continue
-            scientific_name = record["scientific_name"]
-            base_ids = list({id_to_base[key] for key in group_keys})
-            features_df = _batch_lookup_features(base_ids, scientific_name)
-            base_map = {row["ensembl_gene_id"]: row for row in features_df.iter_rows(named=True)}
-            for key in group_keys:
-                row = base_map.get(id_to_base[key])
-                hits[key] = (
-                    LookupHit(key=key, candidates=[row], source="lancedb")
-                    if row is not None
-                    else None
-                )
-        return hits
-
-
-class GeneEnsemblResultBuilder:
-    """Build a ``GeneResolution`` directly from a matched feature row."""
-
-    def build(
-        self, key: str, original: str, picked: Disambiguation | None, ctx: ResolverContext
-    ) -> GeneResolution:
-        if picked is None or picked.chosen is None:
-            return GeneResolution(
-                input_value=original,
-                resolved_value=None,
-                confidence=0.0,
-                source="none",
-                organism=ctx.organism,
-            )
-        row = picked.chosen
-        base = row["ensembl_gene_id"]
-        return GeneResolution(
-            input_value=original,
-            resolved_value=base,
-            confidence=1.0,
-            source="lancedb",
-            symbol=row["symbol"],
-            ensembl_gene_id=base,
-            organism=ctx.organism,
-            ncbi_gene_id=row["ncbi_gene_id"],
-        )
-
-
 class GeneEnsemblGgetFallback:
     """Fallback: resolve Ensembl gene IDs through gget.info."""
 
@@ -455,18 +299,14 @@ class GeneEnsemblGgetFallback:
 
 gene_symbol_pipeline: ResolverPipeline[GeneResolution] = ResolverPipeline(
     tool="resolve_genes",
-    result_builder=GeneSymbolResultBuilder(),
+    result_builder=UnresolvedGeneBuilder(),
     preprocessor=_lowercase,
-    local_lookup=AliasLookup(GENOMIC_FEATURE_ALIASES_TABLE, "ensembl_gene_id"),
-    disambiguator=CanonicalAliasDisambiguator(),
-    enricher=GeneFeatureEnricher(),
     fallbacks=[GeneSymbolGgetFallback()],
 )
 
 gene_ensembl_pipeline: ResolverPipeline[GeneResolution] = ResolverPipeline(
     tool="resolve_genes",
-    result_builder=GeneEnsemblResultBuilder(),
-    local_lookup=GeneEnsemblLookup(),
+    result_builder=UnresolvedGeneBuilder(),
     fallbacks=[GeneEnsemblGgetFallback()],
 )
 
@@ -476,14 +316,14 @@ gene_ensembl_pipeline: ResolverPipeline[GeneResolution] = ResolverPipeline(
 # ---------------------------------------------------------------------------
 
 
-def _reference_db_resolve_genes(
+def _gget_resolve_genes(
     values: list[str],
     *,
     organism: str = "human",
     input_type: Literal["symbol", "ensembl_id", "auto"] = "auto",
 ) -> ResolutionReport:
     """Organisms without Ensembl reference tables: route symbols and Ensembl IDs
-    to their reference-DB pipelines (with gget fallbacks) and merge the reports."""
+    to their gget pipelines and merge the reports."""
     # Route each input to the symbol or Ensembl-ID lane, tracking positions so
     # the two sub-reports can be merged back into the caller's order.
     if input_type == "auto":
@@ -542,15 +382,15 @@ def _builtin_resolve_genes(
     input_type: Literal["symbol", "ensembl_id", "auto"] = "auto",
     snapshot: str | None = None,
 ) -> ResolutionReport:
-    """Built-in backend: the Ensembl reference tables for human and mouse, the
-    reference DB and gget for other organisms."""
+    """Built-in backend: the Ensembl reference tables for human and mouse, gget
+    for other organisms."""
     if ensembl_tables.scientific_name(organism) is not None:
         return ensembl_tables.resolve_genes(
             values, organism=organism, input_type=input_type, snapshot=snapshot
         )
     if snapshot is not None:
         raise ValueError(f"snapshot applies only to human and mouse, not {organism!r}")
-    return _reference_db_resolve_genes(values, organism=organism, input_type=input_type)
+    return _gget_resolve_genes(values, organism=organism, input_type=input_type)
 
 
 register_builtin(
@@ -559,7 +399,7 @@ register_builtin(
         resolve=_builtin_resolve_genes,
         description=(
             "Human and mouse: Ensembl reference tables (hf://datasets/epiblastai/"
-            "polycomb-ensembl). Other organisms: reference DB, then gget."
+            "polycomb-ensembl). Other organisms: Ensembl via gget."
         ),
         options=frozenset({"snapshot"}),
     )

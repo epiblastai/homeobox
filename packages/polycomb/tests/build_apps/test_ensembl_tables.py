@@ -120,11 +120,11 @@ def test_snapshot_pins_every_table(make_snapshot, ensembl_db):
 @pytest.mark.parametrize(
     ("module", "fn", "legacy"),
     [
-        ("polycomb.genes", resolve_genes, "_reference_db_resolve_genes"),
-        ("polycomb.proteins", resolve_proteins, "_reference_db_resolve_proteins"),
+        ("polycomb.genes", resolve_genes, "_gget_resolve_genes"),
+        ("polycomb.proteins", resolve_proteins, "_gget_resolve_proteins"),
     ],
 )
-def test_other_organisms_use_the_reference_db(monkeypatch, module, fn, legacy):
+def test_other_organisms_use_gget(monkeypatch, module, fn, legacy):
     import importlib
 
     calls = []

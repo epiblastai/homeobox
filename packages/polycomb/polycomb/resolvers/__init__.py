@@ -1,6 +1,5 @@
 """Shared resolver framework (see ``specs/resolver-framework.md``)."""
 
-from polycomb.resolvers.common import AliasLookup, CanonicalAliasDisambiguator
 from polycomb.resolvers.pipeline import (
     CacheSink,
     Disambiguation,
@@ -17,9 +16,7 @@ from polycomb.resolvers.pipeline import (
 )
 
 __all__ = [
-    "AliasLookup",
     "CacheSink",
-    "CanonicalAliasDisambiguator",
     "Disambiguation",
     "Disambiguator",
     "Enricher",
