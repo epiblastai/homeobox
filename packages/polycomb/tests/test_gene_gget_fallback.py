@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-# The reference-DB + gget path, which serves organisms without Ensembl tables.
-from polycomb.genes import _reference_db_resolve_genes as resolve_genes
+# The gget path, which serves organisms without Ensembl tables.
+from polycomb.genes import _gget_resolve_genes as resolve_genes
 from polycomb.metadata_table import configure_reference_db
 
 
@@ -110,3 +110,22 @@ def test_resolve_genes_uses_gget_info_ensembl_id_fallback(tmp_path, monkeypatch)
     assert result.symbol == "TP53"
     assert result.ncbi_gene_id == 7157
     assert result.source == "gget_info"
+
+
+def test_scientific_names_go_to_gget_as_given(tmp_path, monkeypatch) -> None:
+    """Organisms outside the organisms table still reach gget by scientific name."""
+    configure_reference_db(str(tmp_path / "missing_reference_db"))
+    species = []
+
+    def fake_search(*args, **kwargs):
+        species.append(kwargs["species"])
+        return pd.DataFrame()
+
+    monkeypatch.setitem(sys.modules, "gget", SimpleNamespace(search=fake_search))
+
+    resolve_genes(["sox2"], organism="Danio rerio", input_type="symbol")
+    resolve_genes(["sox2"], organism="danio_rerio", input_type="symbol")
+    report = resolve_genes(["sox2"], organism="zebrafish", input_type="symbol")
+
+    assert species == ["danio_rerio", "danio_rerio"]
+    assert report.results[0].source == "none"

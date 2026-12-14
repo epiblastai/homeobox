@@ -36,7 +36,7 @@ The entry point is a zero-argument function returning a list of `Backend`s. A `B
 8. **Cache write** — persist freshly resolved values back into LanceDB so the next run is a local hit.
 9. **Re-expand & report** — map unique results back to the caller's input order and aggregate statistics into a `ResolutionReport`.
 
-The stages are defined as small protocols — `Preprocessor`, `LocalLookup`, `Disambiguator`, `ResultBuilder`, `Enricher`, `Fallback`, `CacheSink` — so a new entity type is assembled from these parts rather than written from scratch. The shared parts live in `polycomb.resolvers` (e.g. `AliasLookup`, `CanonicalAliasDisambiguator`).
+The stages are defined as small protocols — `Preprocessor`, `LocalLookup`, `Disambiguator`, `ResultBuilder`, `Enricher`, `Fallback`, `CacheSink` — so a new entity type is assembled from these parts rather than written from scratch. The framework lives in `polycomb.resolvers`.
 
 A resolution carries the chosen identifier, a `confidence` (1.0 for an exact local hit, lower for fuzzy or API matches, 0.0 for unresolved), a `source` recording provenance (`lancedb`, `pubchem`, `cellosaurus_tables:synonym`, …), and `alternatives` — viable candidates not chosen. A result is **ambiguous** when `alternatives` is non-empty. Unresolved inputs are returned as stubs (`resolved_value=None`, `confidence=0.0`, `source="none"`) rather than dropped, so every input maps to an output.
 
@@ -47,8 +47,6 @@ Resolution is backed by a LanceDB **reference database** — a set of tables tha
 | Table | Holds |
 |-------|-------|
 | `organisms` | Organism metadata (common/scientific name, Ensembl prefix) |
-| `genomic_features` / `genomic_feature_aliases` | Gene records and their aliases |
-| `proteins` / `protein_aliases` | Protein records and aliases |
 | `ontology_terms` | Unified ontology terms (cell types, tissues, diseases, …) |
 | `guide_rnas` | Guide-RNA resolution cache |
 
@@ -62,10 +60,12 @@ When a value misses the local cache, the built-in backends cascade to external s
 
 | Entity | Local source | Fallback order |
 |--------|-------------|----------------|
-| Genes (symbol) | `genomic_feature_aliases` | Ensembl via `gget.search` |
-| Genes (Ensembl ID) | `genomic_features` | `gget.info` |
-| Proteins (name) | `protein_aliases` | `gget.info` |
-| Proteins (accession) | `proteins` | *(none — local only)* |
+| Genes, human and mouse | Ensembl tables (`ensembl_gene_aliases`, on Hugging Face) | *(none — local only)* |
+| Genes (symbol), other organisms | *(none)* | Ensembl via `gget.search` |
+| Genes (Ensembl ID), other organisms | *(none)* | `gget.info` |
+| Proteins, human and mouse | UniProt tables (`uniprot_protein_aliases`, on Hugging Face) | *(none — local only)* |
+| Proteins (name), other organisms | *(none)* | `gget.search` → `gget.info` |
+| Proteins (accession), other organisms | *(none)* | *(none — unresolved)* |
 | Molecules (name) | PubChem tables (`pubchem_synonyms`, on Hugging Face) | PubChem → ChEMBL |
 | Molecules (smiles) | PubChem tables (`pubchem_compounds` by InChIKey, needs RDKit) | RDKit canonicalize → PubChem |
 | Molecules (cid) | PubChem tables (`pubchem_compounds`) | PubChem |
@@ -82,7 +82,7 @@ Each function takes a `list[str]` of values and returns a `ResolutionReport`. Al
 | Function | Resolves to | Notes |
 |----------|-------------|-------|
 | `resolve_genes(values, organism="human", input_type="auto")` | Ensembl gene ID (+ symbol, NCBI ID) | `input_type` routes symbol vs. Ensembl-ID lanes; `auto` detects per value. |
-| `resolve_proteins(values, organism="human", input_type="auto")` | UniProt ID (+ name, gene, sequence) | `input_type` routes name vs. UniProt-accession lanes; `auto` detects per value. |
+| `resolve_proteins(values, organism="human", input_type="auto")` | UniProt ID (+ name, gene, sequence) | `input_type` routes name vs. UniProt-accession lanes; `auto` detects per value. Outside human and mouse, accessions come back unresolved (gget cannot look them up). |
 | `resolve_molecules(values, input_type="name")` | PubChem CID (+ SMILES, InChIKey, …) | `input_type` is `name`, `smiles`, or `cid`. |
 | `resolve_guide_sequences(sequences, organism="human")` | Genomic coordinates + intended gene | BLAT + Ensembl overlap, cached in `guide_rnas`. |
 | `resolve_cell_types(values)` | `CL:` term | |

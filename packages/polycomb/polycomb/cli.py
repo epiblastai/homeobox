@@ -9,12 +9,8 @@ from typing import Any
 
 from polycomb.metadata_table import (
     DEFAULT_REFERENCE_DB_PATH,
-    GENOMIC_FEATURE_ALIASES_TABLE,
-    GENOMIC_FEATURES_TABLE,
     GUIDE_RNAS_TABLE,
     ONTOLOGY_TERMS_TABLE,
-    PROTEIN_ALIASES_TABLE,
-    PROTEINS_TABLE,
     initialize_reference_db,
     open_reference_db,
     write_reference_db_config,
@@ -23,19 +19,10 @@ from polycomb.metadata_table import (
 FTS_INDEXES = [
     (ONTOLOGY_TERMS_TABLE, "name"),
     (ONTOLOGY_TERMS_TABLE, "synonyms"),
-    (GENOMIC_FEATURE_ALIASES_TABLE, "alias"),
-    (PROTEIN_ALIASES_TABLE, "alias"),
 ]
 
 SCALAR_INDEXES = [
-    (GENOMIC_FEATURE_ALIASES_TABLE, "alias", "BTREE"),
-    (PROTEIN_ALIASES_TABLE, "alias", "BTREE"),
-    (PROTEIN_ALIASES_TABLE, "organism", "BTREE"),
-    (GENOMIC_FEATURES_TABLE, "ensembl_gene_id", "BTREE"),
-    (PROTEINS_TABLE, "uniprot_id", "BTREE"),
     (GUIDE_RNAS_TABLE, "guide_sequence", "BTREE"),
-    (GENOMIC_FEATURE_ALIASES_TABLE, "organism", "BITMAP"),
-    (GENOMIC_FEATURES_TABLE, "organism", "BITMAP"),
     (ONTOLOGY_TERMS_TABLE, "ontology_prefix", "BITMAP"),
     (ONTOLOGY_TERMS_TABLE, "is_obsolete", "BITMAP"),
     (GUIDE_RNAS_TABLE, "organism", "BITMAP"),

@@ -104,7 +104,7 @@ Useful maintenance variants:
 ```bash
 polycomb optimize-cache --db-path /path/to/reference_db
 polycomb optimize-cache --dry-run
-polycomb optimize-cache --tables ontology_terms genomic_feature_aliases
+polycomb optimize-cache --tables ontology_terms guide_rnas
 polycomb optimize-cache --skip-indexes
 polycomb optimize-cache --skip-optimize
 ```

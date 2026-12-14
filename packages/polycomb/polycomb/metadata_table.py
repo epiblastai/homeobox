@@ -1,8 +1,8 @@
 """LanceModel schemas and DB helpers for self-hosted reference databases.
 
-Tables: organisms, genomic features, genomic feature aliases, ontology terms,
-proteins, protein aliases, and guide RNAs. (Molecules and cell lines resolve
-against their own tables instead: see ``polycomb.pubchem_tables`` and
+Tables: organisms, ontology terms, and guide RNAs. (Genes, proteins, molecules
+and cell lines resolve against their own tables instead: see
+``polycomb.ensembl_tables``, ``polycomb.pubchem_tables`` and
 ``polycomb.cellosaurus_tables``.)
 Stored in a single LanceDB at ``~/.cache/polycomb/reference_db/`` by default,
 or at the path configured in ``~/.polycomb/config.json``.
@@ -18,11 +18,7 @@ from lancedb.pydantic import LanceModel
 
 # Table name constants
 ORGANISMS_TABLE = "organisms"
-GENOMIC_FEATURES_TABLE = "genomic_features"
-GENOMIC_FEATURE_ALIASES_TABLE = "genomic_feature_aliases"
 ONTOLOGY_TERMS_TABLE = "ontology_terms"
-PROTEINS_TABLE = "proteins"
-PROTEIN_ALIASES_TABLE = "protein_aliases"
 GUIDE_RNAS_TABLE = "guide_rnas"
 
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".polycomb", "config.json")
@@ -51,8 +47,7 @@ class OrganismRecord(LanceModel):
         NCBI Taxonomy ID, e.g. ``9606`` for human.
     ensembl_prefix:
         Ensembl gene ID prefix, e.g. ``"ENSG"`` for human.
-        ``None`` until genomic features have been downloaded for this
-        organism (the prefix is detected from actual gene IDs).
+        ``None`` when unknown for this organism.
     ensembl_species_name:
         Species name used in Ensembl BioMart dataset names,
         e.g. ``"homo_sapiens"``.
@@ -63,79 +58,6 @@ class OrganismRecord(LanceModel):
     ncbi_taxonomy_id: int
     ensembl_prefix: str | None = None
     ensembl_species_name: str
-
-
-class GenomicFeatureRecord(LanceModel):
-    """One row per Ensembl feature (genes, lncRNAs, miRNAs, pseudogenes, etc.).
-
-    Parameters
-    ----------
-    ensembl_gene_id:
-        Primary key, e.g. ``"ENSG00000141510"`` for TP53.
-    symbol:
-        Canonical symbol, e.g. ``"TP53"``, ``"HOTAIR"``.
-    ncbi_gene_id:
-        Entrez/NCBI gene ID, if available.
-    biotype:
-        Ensembl biotype, e.g. ``"protein_coding"``, ``"lncRNA"``, ``"miRNA"``,
-        ``"pseudogene"``.
-    chromosome:
-        Chromosome or scaffold name, if available.
-    organism:
-        FK to ``OrganismRecord.scientific_name``,
-        e.g. ``"homo_sapiens"``.
-    assembly:
-        Genome assembly, e.g. ``"GRCh38"``, ``"GRCh37"``.
-        ``None`` for species where assembly is not tracked.
-    """
-
-    ensembl_gene_id: str
-    symbol: str
-    ncbi_gene_id: int | None
-    biotype: str
-    chromosome: str | None
-    organism: str
-    assembly: str | None = None
-
-
-class GenomicFeatureAliasRecord(LanceModel):
-    """Flattened alias table for fast exact-match lookup.
-
-    The ``alias`` column is lowercased at ingestion time so that lookups can
-    use a scalar index with ``WHERE alias = lower(input) AND organism = ?``.
-    A scalar index is preferred over FTS here because gene symbols contain
-    punctuation and digits (e.g. ``"il-6"``, ``"tp53"``) that FTS tokenizers
-    would split or mangle.
-
-    Parameters
-    ----------
-    alias:
-        Lowercased alias string for case-insensitive exact match.
-    alias_original:
-        Original casing of the alias, e.g. ``"TP53"``, ``"IL-6"``.
-    ensembl_gene_id:
-        FK to ``GenomicFeatureRecord.ensembl_gene_id``.
-    organism:
-        FK to ``OrganismRecord.scientific_name``,
-        e.g. ``"homo_sapiens"``.
-    is_canonical:
-        ``True`` if this alias is the HGNC/MGI canonical symbol.
-    source:
-        Which authority provided this alias. ``"gencode"`` for names
-        from GENCODE GTFs (human/mouse), ``"biomart"`` for Ensembl
-        BioMart synonyms and names.
-    assembly:
-        Genome assembly this alias was sourced from,
-        e.g. ``"GRCh38"``, ``"GRCh37"``. ``None`` if not tracked.
-    """
-
-    alias: str
-    alias_original: str
-    ensembl_gene_id: str
-    organism: str
-    is_canonical: bool
-    source: str = "biomart"
-    assembly: str | None = None
 
 
 class OntologyTermRecord(LanceModel):
@@ -167,69 +89,6 @@ class OntologyTermRecord(LanceModel):
     synonyms: str | None
     parent_ids: list[str]
     is_obsolete: bool
-
-
-class ProteinRecord(LanceModel):
-    """One row per primary UniProt accession.
-
-    Parameters
-    ----------
-    uniprot_id:
-        Primary accession, e.g. ``"P04637"``.
-    protein_name:
-        RecName Full, e.g. ``"Cellular tumor antigen p53"``.
-    gene_name:
-        Primary GN Name, e.g. ``"TP53"``. ``None`` for viral ORFs etc.
-    organism:
-        Normalized scientific name, e.g. ``"homo_sapiens"``.
-    ncbi_taxonomy_id:
-        From OX line, e.g. ``9606`` for human.
-    sequence:
-        Amino acid sequence from the SQ block. ``None`` if not
-        parsed (e.g. taxonomy-filtered entries).
-    sequence_length:
-        Length of the amino acid sequence in residues.
-    """
-
-    uniprot_id: str
-    protein_name: str
-    gene_name: str | None = None
-    organism: str
-    ncbi_taxonomy_id: int
-    sequence: str | None = None
-    sequence_length: int | None = None
-
-
-class ProteinAliasRecord(LanceModel):
-    """Flattened alias table for fast exact-match protein lookup.
-
-    The ``alias`` column is lowercased at ingestion time so that lookups
-    can use a scalar index with ``WHERE alias IN (...) AND organism = ?``.
-
-    Parameters
-    ----------
-    alias:
-        Lowercased alias string for case-insensitive exact match.
-    alias_original:
-        Original casing of the alias.
-    uniprot_id:
-        FK to ``ProteinRecord.uniprot_id``.
-    organism:
-        Same organism format as ``ProteinRecord``.
-    is_canonical:
-        ``True`` for RecName Full and primary GN Name.
-    source:
-        Origin of the alias: ``"rec_name"``, ``"alt_name"``,
-        ``"alt_name_short"``, ``"gene_name"``, ``"gene_synonym"``,
-        ``"orf_name"``, or ``"secondary_accession"``.
-    """
-
-    alias: str
-    alias_original: str
-    uniprot_id: str
-    organism: str
-    is_canonical: bool
-    source: str
 
 
 class GuideRnaRecord(LanceModel):
@@ -289,11 +148,7 @@ class GuideRnaRecord(LanceModel):
 
 REFERENCE_TABLE_SCHEMAS: dict[str, type[LanceModel]] = {
     ORGANISMS_TABLE: OrganismRecord,
-    GENOMIC_FEATURES_TABLE: GenomicFeatureRecord,
-    GENOMIC_FEATURE_ALIASES_TABLE: GenomicFeatureAliasRecord,
     ONTOLOGY_TERMS_TABLE: OntologyTermRecord,
-    PROTEINS_TABLE: ProteinRecord,
-    PROTEIN_ALIASES_TABLE: ProteinAliasRecord,
     GUIDE_RNAS_TABLE: GuideRnaRecord,
 }
 
