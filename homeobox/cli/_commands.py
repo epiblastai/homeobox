@@ -19,6 +19,7 @@ from homeobox.cli._atlas import (
     db_uri_for,
     list_table_names,
     pointer_feature_spaces,
+    snapshot_table_versions,
 )
 from homeobox.cli._config import NAME_RE, AtlasEntry, config_path, load_config, save_config
 from homeobox.cli._errors import EXIT_STORAGE, HoxError, unknown
@@ -302,6 +303,29 @@ def cmd_versions(args, view: AtlasView, out: Output) -> int:
         rows,
         truncation=Truncation(len(shown), len(all_rows), "versions", "use -n N"),
         notes=[] if all_rows else ["The atlas has no snapshots."],
+    )
+    return 0
+
+
+def cmd_diff(args, view: AtlasView, out: Output) -> int:
+    before = snapshot_table_versions(view.snapshot_at(args.from_version))
+    after = snapshot_table_versions(view.snapshot_at(args.to_version))
+    rows = []
+    for name in sorted(before.keys() | after.keys()):
+        if name not in before:
+            change = "added"
+        elif name not in after:
+            change = "removed"
+        elif before[name] != after[name]:
+            change = "changed"
+        else:
+            continue
+        rows.append([name, change, before.get(name), after.get(name)])
+    out.rows(
+        ["table", "change", "before", "after"],
+        rows,
+        meta={"from": args.from_version, "to": args.to_version},
+        notes=[] if rows else ["No table version changes."],
     )
     return 0
 

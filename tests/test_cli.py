@@ -275,6 +275,36 @@ def test_versions_limit(capsys, atlas_dir):
     assert run(capsys, "versions", atlas_dir, "--live")[0] == 1
 
 
+def test_diff_snapshot_membership(capsys, atlas_dir, monkeypatch):
+    # Historical pins may refer to tables that do not exist on the live atlas.
+    versions = lancedb.connect(atlas_dir + "/lance_db").open_table("atlas_versions")
+    row = versions.to_arrow().to_pylist()[0]
+    old = json.loads(row["obs_table_versions"])["cells"]
+    row.update(version=1, obs_table_versions=json.dumps({"spots": 1, "annotations": 2}))
+    versions.add([row])
+    monkeypatch.setenv("HOX_ATLAS", atlas_dir)
+    doc = run_json(capsys, "diff", "--from", "0", "--to", "1")
+    assert doc["rows"] == [
+        {"table": "annotations", "change": "added", "before": None, "after": 2},
+        {"table": "cells", "change": "removed", "before": old, "after": None},
+        {"table": "spots", "change": "added", "before": None, "after": 1},
+    ]
+    code, out, _ = run(capsys, "diff", "--from", "1", "--to", "0", "--format", "tsv")
+    assert code == 0 and f"cells\tadded\tnull\t{old}" in out
+
+
+def test_diff_same_snapshot_and_errors(capsys, atlas_dir):
+    args = ("diff", atlas_dir, "--from", "0", "--to", "0")
+    assert run_json(capsys, *args)["rows"] == []
+    assert "No table version changes" in run(capsys, *args)[1]
+    for flag in (("--version", "0"), ("--live",)):
+        code, _, err = run(capsys, *args, *flag)
+        assert code == 1 and "hox diff" in err
+    for start, end in (("0", "9"), ("9", "0")):
+        code, out, err = run(capsys, "diff", atlas_dir, "--from", start, "--to", end)
+        assert code == 1 and out == "" and "Snapshot 9 not found" in err
+
+
 def test_tables(capsys, atlas_dir):
     doc = run_json(capsys, "tables", atlas_dir)
     roles = {r["table"]: (r["role"], r["read_at"]) for r in doc["rows"]}
@@ -346,6 +376,7 @@ def test_count_and_uncommitted(capsys, atlas_dir):
 
 
 def test_version_pinning(capsys, atlas_dir):
+    before = lancedb.connect(atlas_dir + "/lance_db").open_table("cells").version
     _append_cells(atlas_dir, 4)
     opened = RaggedAtlas.open(
         atlas_dir,
@@ -358,6 +389,12 @@ def test_version_pinning(capsys, atlas_dir):
         assert opened.snapshot() == 1
     assert run_json(capsys, "count", atlas_dir, "cells")["rows"] == 24
     assert run_json(capsys, "count", atlas_dir, "cells", "--version", "0")["rows"] == 20
+    after = opened.obs_table.version
+    _append_cells(atlas_dir, 2)
+    diff = run_json(capsys, "diff", atlas_dir, "--from", "0", "--to", "1")
+    assert diff["rows"] == [
+        {"table": "cells", "change": "changed", "before": before, "after": after}
+    ]
     code, _, err = run(capsys, "count", atlas_dir, "cells", "--version", "9")
     assert code == 1 and "latest is 1" in err
 
@@ -417,6 +454,8 @@ def test_atlas_without_snapshot(capsys, tmp_path, atlas_dir):
 
     code, out, _ = run(capsys, "versions", atlas_dir)
     assert code == 0 and "The atlas has no snapshots." in out
+    code, out, err = run(capsys, "diff", atlas_dir, "--from", "0", "--to", "1")
+    assert code == 1 and out == "" and "has no snapshots" in err and "--live" not in err
 
     assert run_json(capsys, "count", atlas_dir, "cells", "--live")["rows"] == 20
     doc = run_json(capsys, "tables", atlas_dir, "--live")

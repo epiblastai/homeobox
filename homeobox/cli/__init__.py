@@ -17,6 +17,7 @@ from homeobox.cli._render import FORMATS, Output
 POSITIONALS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "info": ((), ()),
     "versions": ((), ()),
+    "diff": ((), ()),
     "tables": ((), ("pattern",)),
     "schema": ((), ()),
     "relations": ((), ("table",)),
@@ -29,6 +30,7 @@ POSITIONALS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 NAVIGATION = {
     "info": commands.cmd_info,
     "versions": commands.cmd_versions,
+    "diff": commands.cmd_diff,
     "tables": commands.cmd_tables,
     "schema": commands.cmd_schema,
     "relations": commands.cmd_relations,
@@ -37,6 +39,8 @@ NAVIGATION = {
     "count": commands.cmd_count,
     "values": commands.cmd_values,
 }
+
+HISTORY_COMMANDS = {"versions", "diff"}
 
 CONFIGURATION = {
     "add": commands.cmd_add,
@@ -77,9 +81,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     common = _Parser(add_help=False)
     group = common.add_argument_group("common options")
-    pin = group.add_mutually_exclusive_group()
-    pin.add_argument("--version", type=int, metavar="N", help="read snapshot N")
-    pin.add_argument("--live", action="store_true", help="read current table heads")
     group.add_argument("--format", choices=FORMATS, default="table", help="output format")
     group.add_argument(
         "--no-truncate", action="store_true", help="do not truncate cells (row limits remain)"
@@ -90,6 +91,19 @@ def build_parser() -> argparse.ArgumentParser:
             name, help=help_, description=help_, usage=_usage(name), parents=[common]
         )
         p.add_argument("positionals", nargs="*", help=argparse.SUPPRESS)
+        history = name in HISTORY_COMMANDS
+        pin = p.add_mutually_exclusive_group()
+        pin.add_argument(
+            "--version",
+            type=int,
+            metavar="N",
+            help=argparse.SUPPRESS if history else "read snapshot N",
+        )
+        pin.add_argument(
+            "--live",
+            action="store_true",
+            help=argparse.SUPPRESS if history else "read current table heads",
+        )
         return p
 
     # -- configuration ------------------------------------------------------
@@ -121,6 +135,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = nav("versions", "list snapshots, newest first")
     p.add_argument("-n", type=int, default=10, metavar="N", help="versions to show (default 10)")
+
+    p = nav("diff", "compare table versions recorded in two snapshots")
+    p.usage = _usage("diff", " --from N --to M")
+    p.add_argument(
+        "--from", dest="from_version", type=int, required=True, metavar="N", help="base snapshot"
+    )
+    p.add_argument(
+        "--to", dest="to_version", type=int, required=True, metavar="M", help="target snapshot"
+    )
 
     p = nav("tables", "list tables with roles and row counts")
     p.add_argument("--names-only", action="store_true", help="bare table names, one per line")
@@ -205,10 +228,11 @@ def _run(args: argparse.Namespace) -> int:
     for key, value in named.items():
         if getattr(args, key, None) is None:
             setattr(args, key, value)
-    if args.command == "versions" and (args.version is not None or args.live):
-        raise HoxError("--version and --live do not apply to `hox versions`.")
+    history = args.command in HISTORY_COMMANDS
+    if history and (args.version is not None or args.live):
+        raise HoxError(f"--version and --live do not apply to `hox {args.command}`.")
     view = AtlasView(resolve_atlas(atlas), version=args.version, live=args.live)
-    if args.command != "versions":
+    if not history:
         _ = view.snapshot_row  # fail early when there is no snapshot to read
     return NAVIGATION[args.command](args, view, out)
 

@@ -63,6 +63,7 @@ Entries are stored in `~/.hox/config` (or `$HOX_CONFIG_DIR/config`), a TOML file
 | --- | --- |
 | `hox info [ATLAS]` | Snapshot, uncommitted changes, obs/dataset tables, feature spaces and registries |
 | `hox versions [ATLAS] [-n 10]` | Snapshots, newest first |
+| `hox diff [ATLAS] --from N --to M` | Tables added, removed or pinned to a different Lance version between two snapshots |
 | `hox tables [ATLAS] [PATTERN] [--names-only]` | Tables with role, row count and the version read |
 | `hox schema [ATLAS] [-t TABLE \| --enum NAME \| --full] [--arrow]` | Schema IR summary, or YAML for one table, one enum or the whole atlas |
 | `hox relations [ATLAS] [TABLE] [--in \| --out]` | Pointer, registry key, polymorphic and summary links between tables |
@@ -73,7 +74,7 @@ Entries are stored in `~/.hox/config` (or `$HOX_CONFIG_DIR/config`), a TOML file
 
 `hox show` options: `--head N`, `--tail N`, `--offset N`, `--where EXPR` (a SQL filter), `--columns a,b,c` and `--all-columns`.
 
-Common options for every navigation command:
+Common navigation options (`versions` and `diff` accept only the output options):
 
 - `--version N`: read snapshot `N`.
 - `--live`: read the current table heads.
@@ -81,6 +82,13 @@ Common options for every navigation command:
 - `--no-truncate`: show full cell values.
 
 ## Snapshots
+
+Run `hox diff my_atlas --from 2 --to 3 --format json` to compare the table versions
+recorded in snapshots 2 and 3. Each row names a table and its change. The `before`
+and `after` fields give its Lance versions, with `null` for an absent table.
+The command reads the snapshot records alone and skips unchanged pins. A new
+Lance version can reflect maintenance such as compaction, even when row contents
+are identical.
 
 Reads go through the latest snapshot. Obs, dataset, registry and `_feature_layouts` tables are read at the versions that snapshot recorded. Other tables are not versioned by snapshots and are read live, labeled `live, not snapshotted`.
 

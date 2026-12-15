@@ -171,11 +171,17 @@ class AtlasView:
             )
         if self.requested_version is None:
             return self.latest_row
+        return self.snapshot_at(self.requested_version)
+
+    def snapshot_at(self, version: int) -> dict:
+        """Look up a saved snapshot without changing this view's pin."""
+        if self.latest_row is None:
+            raise HoxError(f"Atlas {self.ref.label!r} has no snapshots.")
         for row in self.version_rows:
-            if row["version"] == self.requested_version:
+            if row["version"] == version:
                 return row
         raise HoxError(
-            f"Snapshot {self.requested_version} not found; latest is "
+            f"Snapshot {version} not found; latest is "
             f"{self.latest_row['version']} (see `hox versions`)."
         )
 
