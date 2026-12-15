@@ -41,7 +41,7 @@ A resolution carries the chosen identifier, a `confidence` (1.0 for an exact loc
 
 ## Local reference tables
 
-Genes, proteins and molecules resolve against their own prebuilt tables, published to Hugging Face (see the table below). Cell lines resolve against the Cellosaurus tables instead (`cellosaurus_cell_lines` / `cellosaurus_synonyms`, built monthly and published to the Hugging Face dataset `epiblastai/polycomb-cellosaurus`; see `polycomb.cellosaurus_tables`). Ontology terms have no local table: they resolve through OLS.
+Genes, proteins and molecules resolve against their own prebuilt tables, published to Hugging Face (see the table below). Cell lines resolve against the Cellosaurus tables instead (`cellosaurus_cell_lines` / `cellosaurus_synonyms`, built monthly and published to the Hugging Face dataset `epiblastai/polycomb-cellosaurus`; see `polycomb.cellosaurus_tables`). Ontology terms have no local table: they resolve through OLS. Any of the Ensembl, PubChem and Cellosaurus tables can be read from a local copy or other LanceDB URI instead of Hugging Face: see `polycomb references` (`polycomb.references`).
 
 For organisms other than human and mouse, the gget lanes need Ensembl's species name (`danio_rerio`). A scientific name is used as given; a common name such as `zebrafish` is looked up in Ensembl's species list (`/info/species`, fetched once per process), and where several genomes share a name the reference genome wins.
 

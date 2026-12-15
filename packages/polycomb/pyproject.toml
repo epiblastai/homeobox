@@ -15,6 +15,7 @@ dependencies = [
     "pylance>=2.0.0",
     "boto3",
     "gget",
+    "huggingface_hub>=2.7",
     "mygene",
     "homeobox>=0.2.10",
     "openpyxl",

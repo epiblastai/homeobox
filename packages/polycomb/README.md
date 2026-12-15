@@ -22,9 +22,8 @@ They are read in place over `hf://`; nothing is downloaded up front and nothing
 is written back. Pin a build with the `snapshot` option, e.g.
 `resolve_genes(["TP53"], snapshot="ensembl-116_uniprot-2026_04")`.
 
-Set `POLYCOMB_ENSEMBL_DB` to read the tables from elsewhere, such as a local
-download of the dataset. Setting `HF_TOKEN` avoids Hugging Face's stricter
-rate limit for anonymous reads. Other organisms go to Ensembl through gget,
+To read the tables from a local copy instead, see
+[Reference table locations](#reference-table-locations). Other organisms go to Ensembl through gget,
 which needs the organism's Ensembl species name (`danio_rerio`). A common name
 such as `zebrafish` is looked up in Ensembl's species list, fetched once per
 run.
@@ -38,8 +37,40 @@ in place over `hf://` like the Ensembl tables. Names match a title or synonym,
 CIDs match directly, and SMILES match by InChIKey, which needs RDKit (the
 `molecules` dependency group, or `pip install rdkit`); without it, SMILES go to
 live PubChem. Values the tables miss fall back to live PubChem, then ChEMBL for names. Pin a build with the
-`snapshot` option, e.g. `resolve_molecules(["aspirin"], snapshot="pubchem-2026-12-14")`,
-and set `POLYCOMB_PUBCHEM_DB` to read the tables from elsewhere.
+`snapshot` option, e.g. `resolve_molecules(["aspirin"], snapshot="pubchem-2026-12-14")`.
+
+## Reference table locations
+
+The Ensembl, PubChem and Cellosaurus tables (the last from
+[epiblastai/polycomb-cellosaurus](https://huggingface.co/datasets/epiblastai/polycomb-cellosaurus),
+for `resolve_cell_lines`) are read from Hugging Face by default. Setting
+`HF_TOKEN` avoids Hugging Face's stricter rate limit for anonymous reads. If
+you still hit rate limits or Hugging Face errors when LanceDB reads over `hf://`,
+download a reference and read it locally:
+
+```bash
+polycomb references download ensembl ~/data/polycomb-ensembl   # ~75 MB
+polycomb references download cellosaurus ~/data/polycomb-cellosaurus   # ~45 MB
+polycomb references download pubchem ~/data/polycomb-pubchem   # ~45 GB
+```
+
+`download` fetches the whole dataset and records its location in
+`~/.polycomb/config.json`. To point a reference at a copy you already have, or
+at object storage, use `set` (with optional LanceDB storage options):
+
+```bash
+polycomb references set ensembl /data/polycomb-ensembl
+polycomb references set pubchem s3://bucket/polycomb-pubchem --storage-options-json '{"region": "us-east-1"}'
+polycomb references show    # each reference's location and where it came from
+polycomb references unset pubchem   # back to Hugging Face
+```
+
+A reference's environment variables (`POLYCOMB_ENSEMBL_DB`,
+`POLYCOMB_PUBCHEM_DB`, `POLYCOMB_CELLOSAURUS_DB`, each with a
+`..._STORAGE_OPTIONS` JSON counterpart) take precedence over the config file.
+The `snapshot` option needs the dataset's version history, which a download of
+the full repository keeps. The config file is readable only by you, but prefer
+ambient credentials (an AWS profile or IAM role) over keys in storage options.
 
 ## Guide RNA resolution backend
 

@@ -1,6 +1,6 @@
 import pytest
 
-from polycomb import cellosaurus_tables, ensembl_tables, genes, pubchem_tables
+from polycomb import cellosaurus_tables, ensembl_tables, genes, pubchem_tables, references
 from polycomb.resolvers import backends
 from tests.build_apps.ensembl_fixtures import DATABASE, ENTRIES, write_dump
 
@@ -44,6 +44,12 @@ def _no_remote_ensembl_species(monkeypatch):
     """Serve organism-name lookups from ``ENSEMBL_SPECIES``, not Ensembl REST."""
     monkeypatch.setattr(genes, "_fetch_ensembl_species", lambda: ENSEMBL_SPECIES)
     monkeypatch.setattr(genes, "_ensembl_species_by_alias", None)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_config(tmp_path, monkeypatch):
+    """Keep tests off the user's ``~/.polycomb/config.json``."""
+    monkeypatch.setattr(references, "CONFIG_PATH", tmp_path / ".polycomb" / "config.json")
 
 
 @pytest.fixture(autouse=True)

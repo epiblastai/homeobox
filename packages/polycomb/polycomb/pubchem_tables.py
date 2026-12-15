@@ -7,12 +7,12 @@ columns). Every build tags each table with its snapshot name (e.g.
 ``pubchem-2026-12-14``), which the ``snapshot`` option pins. Default: the
 latest build.
 
-Configuration, from the environment:
-
-- ``POLYCOMB_PUBCHEM_DB``: the LanceDB URI holding the tables, e.g. a local
-  download of the dataset. Default: ``hf://datasets/epiblastai/polycomb-pubchem``.
-- ``POLYCOMB_PUBCHEM_DB_STORAGE_OPTIONS``: optional JSON object-store options.
-- ``HF_TOKEN``: optional; Hugging Face rate-limits anonymous reads harder.
+Configuration: by default the tables are read from Hugging Face. To read
+them from elsewhere, e.g. a local download of the dataset, see
+``polycomb.references`` (``polycomb references set pubchem URI``, or the
+``POLYCOMB_PUBCHEM_DB`` and ``POLYCOMB_PUBCHEM_DB_STORAGE_OPTIONS`` environment
+variables). ``HF_TOKEN`` is optional; Hugging Face rate-limits anonymous reads
+harder.
 
 Each input type has its own lookup:
 
@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 import re
 from collections import defaultdict
 from collections.abc import Callable
@@ -40,12 +39,15 @@ from collections.abc import Callable
 import lancedb
 from homeobox.util import sql_escape
 
+from polycomb import references
+from polycomb.references import REFERENCES
 from polycomb.resolvers.pipeline import Disambiguation, LookupHit, ResolverContext
 from polycomb.types import MoleculeResolution
 
-URI_VAR = "POLYCOMB_PUBCHEM_DB"
-STORAGE_OPTIONS_VAR = "POLYCOMB_PUBCHEM_DB_STORAGE_OPTIONS"
-DEFAULT_URI = "hf://datasets/epiblastai/polycomb-pubchem"
+REFERENCE = "pubchem"
+URI_VAR = REFERENCES[REFERENCE].uri_var
+STORAGE_OPTIONS_VAR = REFERENCES[REFERENCE].storage_options_var
+DEFAULT_URI = REFERENCES[REFERENCE].default_uri
 
 # Kept in step with build_apps/pubchem/tables.py (tests/build_apps checks it).
 COMPOUNDS = "pubchem_compounds"
@@ -65,10 +67,9 @@ def _connect(uri: str, storage_options: str | None) -> lancedb.DBConnection:
 
 
 def _open(name: str, snapshot: str | None):
-    # Keyed on the environment's values, so changing them opens a new connection.
-    db = _connect(
-        os.environ.get(URI_VAR) or DEFAULT_URI, os.environ.get(STORAGE_OPTIONS_VAR) or None
-    )
+    # Keyed on the current location, so changing it opens a new connection.
+    where = references.location(REFERENCE)
+    db = _connect(where.uri, where.storage_options)
     table = db.open_table(name)
     if snapshot is not None:
         table.checkout(snapshot)
