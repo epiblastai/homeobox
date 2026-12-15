@@ -60,6 +60,12 @@ to read the tables from elsewhere.
 [Ontology Lookup Service](https://www.ebi.ac.uk/ols4/) and records the ontology
 release on each resolution.
 
+## Guide RNAs
+
+`resolve_guide_sequences` aligns each sequence with UCSC BLAT and annotates the
+hit through Ensembl REST (human hg38, mouse mm39). Results are not cached, so
+every call aligns its sequences again; a plugin backend can replace this path.
+
 ## Resolver backends
 
 Every `resolve_*` function hands its work to the tool's active backend. The
@@ -76,79 +82,6 @@ polycomb backends --json
 `--option KEY=VALUE` (for example `--option snapshot=cellosaurus-57.0`). See
 [Resolvers](https://github.com/epiblastai/homeobox/blob/main/packages/polycomb/docs/resolvers.md)
 for the plugin contract.
-
-## Reference cache setup and maintenance
-
-Polycomb resolvers use a shared LanceDB reference cache for guide RNAs and
-organisms (genes, proteins, molecules and cell lines read the Hugging Face
-tables above; ontology terms resolve through OLS). The cache is optional: resolvers are expected to return structured
-reports when the cache is missing or empty, and several resolvers can fall back
-to online services such as Ensembl/gget, OLS, PubChem, ChEMBL, and BLAT where
-appropriate. A populated cache is still recommended for speed, reproducibility,
-and offline runs.
-
-By default, Polycomb looks for:
-
-```text
-~/.cache/polycomb/reference_db
-```
-
-A prefilled cache is available for download from Hugging Face at
-[epiblastai/polycomb-lancedb](https://huggingface.co/datasets/epiblastai/polycomb-lancedb).
-It ships with guide RNAs pre-resolved using bowtie2. Download it and point `setup` at the resulting path
-to use it as your reference cache.
-
-You can initialize an empty cache with the correct table schemas:
-
-```bash
-polycomb setup
-```
-
-To initialize a cache at a specific path:
-
-```bash
-polycomb setup --db-path /path/to/reference_db
-```
-
-Every `setup` run writes `~/.polycomb/config.json`, making the given `--db-path`
-(or the default path) the reference DB used by future resolver calls.
-
-For object-store-backed LanceDB caches, pass storage options as JSON or from a
-file:
-
-```bash
-polycomb setup --db-path s3://bucket/polycomb/reference_db --storage-options-json '{"region": "us-east-1"}'
-
-polycomb setup --db-path s3://bucket/polycomb/reference_db --storage-options-file storage-options.json
-```
-
-Use `--force-tables` only when you deliberately want to recreate existing
-reference tables as empty tables:
-
-```bash
-polycomb setup --db-path /path/to/reference_db --force-tables
-```
-
-After populating or updating reference tables, create/update indexes and compact
-the cache:
-
-```bash
-polycomb optimize-cache
-```
-
-Useful maintenance variants:
-
-```bash
-polycomb optimize-cache --db-path /path/to/reference_db
-polycomb optimize-cache --dry-run
-polycomb optimize-cache --tables guide_rnas
-polycomb optimize-cache --skip-indexes
-polycomb optimize-cache --skip-optimize
-```
-
-`optimize-cache` skips missing tables, missing columns, and empty tables. It
-creates full-text indexes for text-heavy lookup columns, scalar indexes for
-exact-match columns, and runs LanceDB table optimization unless disabled.
 
 ## Workflow overview
 

@@ -1,7 +1,6 @@
 """Shared resolver framework (see ``specs/resolver-framework.md``)."""
 
 from polycomb.resolvers.pipeline import (
-    CacheSink,
     Disambiguation,
     Disambiguator,
     Enricher,
@@ -16,7 +15,6 @@ from polycomb.resolvers.pipeline import (
 )
 
 __all__ = [
-    "CacheSink",
     "Disambiguation",
     "Disambiguator",
     "Enricher",

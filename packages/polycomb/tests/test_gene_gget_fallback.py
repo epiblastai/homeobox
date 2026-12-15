@@ -5,11 +5,10 @@ import pandas as pd
 
 # The gget path, which serves organisms without Ensembl tables.
 from polycomb.genes import _gget_resolve_genes as resolve_genes
-from polycomb.metadata_table import configure_reference_db
+from polycomb.genes import detect_organism_from_ensembl_ids
 
 
-def test_resolve_genes_uses_gget_search_exact_symbol_fallback(tmp_path, monkeypatch) -> None:
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
+def test_resolve_genes_uses_gget_search_exact_symbol_fallback(monkeypatch) -> None:
 
     def fake_search(*args, **kwargs):
         assert args == ("TP53",)
@@ -50,8 +49,7 @@ def test_resolve_genes_uses_gget_search_exact_symbol_fallback(tmp_path, monkeypa
     assert result.confidence == 1.0
 
 
-def test_resolve_genes_uses_gget_search_exact_synonym_fallback(tmp_path, monkeypatch) -> None:
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
+def test_resolve_genes_uses_gget_search_exact_synonym_fallback(monkeypatch) -> None:
 
     def fake_search(*args, **kwargs):
         assert args == ("IL-6",)
@@ -78,8 +76,7 @@ def test_resolve_genes_uses_gget_search_exact_synonym_fallback(tmp_path, monkeyp
     assert result.confidence == 0.9
 
 
-def test_resolve_genes_uses_gget_info_ensembl_id_fallback(tmp_path, monkeypatch) -> None:
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
+def test_resolve_genes_uses_gget_info_ensembl_id_fallback(monkeypatch) -> None:
 
     def fake_info(*args, **kwargs):
         assert args == ("ENSG00000141510.18",)
@@ -112,9 +109,8 @@ def test_resolve_genes_uses_gget_info_ensembl_id_fallback(tmp_path, monkeypatch)
     assert result.source == "gget_info"
 
 
-def test_scientific_names_go_to_gget_as_given(tmp_path, monkeypatch) -> None:
-    """Organisms outside the organisms table still reach gget by scientific name."""
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
+def test_scientific_names_go_to_gget_as_given(monkeypatch) -> None:
+    """Organisms other than human and mouse reach gget by scientific name only."""
     species = []
 
     def fake_search(*args, **kwargs):
@@ -129,3 +125,13 @@ def test_scientific_names_go_to_gget_as_given(tmp_path, monkeypatch) -> None:
 
     assert species == ["danio_rerio", "danio_rerio"]
     assert report.results[0].source == "none"
+
+
+def test_detect_organism_from_ensembl_ids() -> None:
+    assert detect_organism_from_ensembl_ids(
+        ["ENSG00000141510.18", "ENSMUSG00000059552", "ENSDARG00000014036"]
+    ) == {
+        "ENSG00000141510.18": "human",
+        "ENSMUSG00000059552": "mouse",
+        "ENSDARG00000014036": "unknown",
+    }

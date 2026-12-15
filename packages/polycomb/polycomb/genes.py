@@ -10,7 +10,6 @@ import re
 from typing import Literal
 
 from polycomb import ensembl_tables
-from polycomb.metadata_table import ORGANISMS_TABLE, open_reference_table_or_none
 from polycomb.resolvers import Disambiguation, ResolverContext, ResolverPipeline
 from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import GeneResolution, ResolutionReport
@@ -25,6 +24,12 @@ _RIKEN_CLONE_RE = re.compile(r"^\d+[A-Z]\d+Rik$")
 
 # A scientific name in gget's form: genus_species, optionally a subspecies.
 _BINOMIAL_RE = re.compile(r"^[a-z]+(_[a-z]+)+$")
+
+# Ensembl gene ID prefix -> organism common name, for detect_organism_from_ensembl_ids.
+_ORGANISM_BY_ENSEMBL_PREFIX = {
+    "ENSG": "human",
+    "ENSMUSG": "mouse",
+}
 
 _FALLBACK_SPECIES_BY_ORGANISM = {
     "human": "homo_sapiens",
@@ -45,62 +50,12 @@ def is_placeholder_symbol(symbol: str) -> bool:
     return bool(_ACCESSION_PLACEHOLDER_RE.match(symbol) or _RIKEN_CLONE_RE.match(symbol))
 
 
-# ---------------------------------------------------------------------------
-# Organism cache
-# ---------------------------------------------------------------------------
-
-_organism_list: list[dict] | None = None
-_organism_by_common: dict[str, dict] | None = None
-_organism_by_scientific: dict[str, dict] | None = None
-
-
-def _load_all_organisms() -> list[dict]:
-    """Load all organism records from the DB."""
-    global _organism_list, _organism_by_common, _organism_by_scientific
-    if _organism_list is not None:
-        return _organism_list
-    table = open_reference_table_or_none(ORGANISMS_TABLE)
-    if table is None:
-        return []
-    df = table.search().to_polars()
-    _organism_list = list(df.iter_rows(named=True))
-    _organism_by_common = {row["common_name"]: row for row in _organism_list}
-    _organism_by_scientific = {row["scientific_name"]: row for row in _organism_list}
-    return _organism_list
-
-
-def _get_organism_record(organism: str) -> dict:
-    """Look up an organism by common_name or scientific_name. Raises ValueError if unknown."""
-    _load_all_organisms()
-    by_common = _organism_by_common or {}
-    by_scientific = _organism_by_scientific or {}
-    if organism in by_common:
-        return by_common[organism]
-    if organism in by_scientific:
-        return by_scientific[organism]
-    raise ValueError(
-        f"Unknown organism '{organism}'. Pass a common_name (e.g. 'human') "
-        f"or scientific_name (e.g. 'homo_sapiens')."
-    )
-
-
-def _try_get_organism_record(organism: str) -> dict | None:
-    try:
-        return _get_organism_record(organism)
-    except ValueError:
-        return None
-
-
 def _scientific_name_for_organism(organism: str) -> str | None:
     """The scientific name gget expects (``"danio_rerio"``), or None if unknown.
 
-    Common names need a row in the organisms table (human and mouse are built
-    in); a scientific name such as ``"danio_rerio"`` or ``"Danio rerio"`` is
-    used as given.
+    The common names ``"human"`` and ``"mouse"`` are known; a scientific name
+    such as ``"danio_rerio"`` or ``"Danio rerio"`` is used as given.
     """
-    record = _try_get_organism_record(organism)
-    if record is not None:
-        return record["scientific_name"]
     name = organism.strip().lower().replace(" ", "_")
     if name in _FALLBACK_SPECIES_BY_ORGANISM:
         return _FALLBACK_SPECIES_BY_ORGANISM[name]
@@ -146,17 +101,8 @@ def detect_organism_from_ensembl_ids(ids: list[str]) -> dict[str, str]:
     Returns a mapping from Ensembl ID -> organism common_name.
     Unknown prefixes map to ``"unknown"``.
     """
-    orgs = _load_all_organisms()
-    # Build prefix -> common_name map, sorted longest-first (skip organisms without prefix)
-    prefix_map: list[tuple[str, str]] = sorted(
-        [
-            (rec["ensembl_prefix"], rec["common_name"])
-            for rec in orgs
-            if rec["ensembl_prefix"] is not None
-        ],
-        key=lambda x: len(x[0]),
-        reverse=True,
-    )
+    # Longest prefix first, in case one prefix extends another.
+    prefix_map = sorted(_ORGANISM_BY_ENSEMBL_PREFIX.items(), key=lambda x: len(x[0]), reverse=True)
 
     result: dict[str, str] = {}
     for eid in ids:

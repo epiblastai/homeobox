@@ -7,7 +7,7 @@ and target_context.
 
 Public entry points:
   - ``resolve_guide_sequences`` — runs the active backend; the built-in one is BLAT
-    alignment → Ensembl overlap, with LanceDB caching
+    alignment → Ensembl overlap
   - ``annotate_genomic_coordinates`` — Ensembl overlap only (for pre-computed coords)
 """
 
@@ -16,20 +16,9 @@ import re
 
 import pandas as pd
 import requests
-from homeobox.util import sql_escape
 
 from polycomb._rate_limit import rate_limited
-from polycomb.metadata_table import (
-    GUIDE_RNAS_TABLE,
-    GuideRnaRecord,
-    get_reference_db_or_none,
-)
-from polycomb.resolvers import (
-    Disambiguation,
-    LookupHit,
-    ResolverContext,
-    ResolverPipeline,
-)
+from polycomb.resolvers import Disambiguation, ResolverContext, ResolverPipeline
 from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import GuideRnaResolution, ResolutionReport
 
@@ -327,97 +316,6 @@ def _annotate_from_coordinates(
 
 
 # ---------------------------------------------------------------------------
-# Cache read / write
-# ---------------------------------------------------------------------------
-
-
-def _record_to_resolution(row: dict, original_input: str) -> GuideRnaResolution:
-    """Convert a cached DB row to a GuideRnaResolution."""
-    alternatives = row["alternatives"].split("|") if row["alternatives"] else []
-    return GuideRnaResolution(
-        input_value=original_input,
-        resolved_value=row["resolved_value"],
-        confidence=row["confidence"],
-        source="lancedb_cache",
-        alternatives=alternatives,
-        chromosome=row["chromosome"],
-        target_start=row["target_start"],
-        target_end=row["target_end"],
-        target_strand=row["target_strand"],
-        intended_gene_name=row["intended_gene_name"],
-        intended_ensembl_gene_id=row["intended_ensembl_gene_id"],
-        target_context=row["target_context"],
-        assembly=row["assembly"],
-        blat_pct_match=row["blat_pct_match"],
-    )
-
-
-def _resolution_to_record(res: GuideRnaResolution, species: str) -> dict:
-    """Convert a fresh GuideRnaResolution to a dict for DB insertion."""
-    return {
-        "guide_sequence": res.input_value.upper(),
-        "organism": species,
-        "chromosome": res.chromosome,
-        "target_start": res.target_start,
-        "target_end": res.target_end,
-        "target_strand": res.target_strand,
-        "intended_gene_name": res.intended_gene_name,
-        "intended_ensembl_gene_id": res.intended_ensembl_gene_id,
-        "target_context": res.target_context,
-        "assembly": res.assembly,
-        "blat_pct_match": res.blat_pct_match,
-        "confidence": res.confidence,
-        "resolved_value": res.resolved_value,
-        "alternatives": "|".join(res.alternatives) if res.alternatives else None,
-    }
-
-
-def _lookup_cached(sequences: list[str], species: str) -> dict[str, dict]:
-    """Batch lookup cached guide RNA results.
-
-    Returns ``{uppercase_sequence: row_dict}`` for sequences found in cache.
-    """
-    db = get_reference_db_or_none()
-    if db is None:
-        return {}
-    if GUIDE_RNAS_TABLE not in db.list_tables().tables:
-        return {}
-
-    table = db.open_table(GUIDE_RNAS_TABLE)
-    cached: dict[str, dict] = {}
-
-    for i in range(0, len(sequences), 500):
-        batch = sequences[i : i + 500]
-        in_clause = ", ".join(f"'{sql_escape(seq)}'" for seq in batch)
-        df = (
-            table.search()
-            .where(
-                f"guide_sequence IN ({in_clause}) AND organism = '{sql_escape(species)}'",
-                prefilter=True,
-            )
-            .to_polars()
-        )
-        for row in df.iter_rows(named=True):
-            cached[row["guide_sequence"]] = row
-
-    return cached
-
-
-def _save_to_cache(records: list[dict]) -> None:
-    """Append new resolution results to the guide RNA cache table."""
-    if not records:
-        return
-    db = get_reference_db_or_none()
-    if db is None:
-        return
-    if GUIDE_RNAS_TABLE in db.list_tables().tables:
-        table = db.open_table(GUIDE_RNAS_TABLE)
-        table.add(records)
-    else:
-        db.create_table(GUIDE_RNAS_TABLE, data=records, schema=GuideRnaRecord)
-
-
-# ---------------------------------------------------------------------------
 # Pipeline stages (see specs/resolver-framework.md)
 # ---------------------------------------------------------------------------
 
@@ -434,46 +332,25 @@ def _blat_params(organism: str | None) -> tuple[str, str]:
 
 
 def _uppercase_key(value: str, ctx: ResolverContext) -> str:
-    """Preprocess: guides are cached and aligned by uppercase sequence."""
+    """Preprocess: guides are aligned by uppercase sequence."""
     return value.upper()
 
 
-class GuideRnaCacheLookup:
-    """Local lookup: batch read of the guide RNA cache table, keyed by sequence."""
-
-    def lookup(self, keys: list[str], ctx: ResolverContext) -> dict[str, LookupHit | None]:
-        _, species = _blat_params(ctx.organism)
-        cached_rows = _lookup_cached(keys, species)
-        logger.info("Guide RNA cache: %d/%d sequences found", len(cached_rows), len(keys))
-        hits: dict[str, LookupHit | None] = {}
-        for key in keys:
-            row = cached_rows.get(key)
-            hits[key] = (
-                LookupHit(key=key, candidates=[row], source="lancedb_cache")
-                if row is not None
-                else None
-            )
-        return hits
-
-
 class GuideRnaResultBuilder:
-    """Build a ``GuideRnaResolution`` from a cache hit, or an unresolved stub."""
+    """Build the unresolved stub for a guide the fallback could not place."""
 
     def build(
         self, key: str, original: str, picked: Disambiguation | None, ctx: ResolverContext
     ) -> GuideRnaResolution:
-        if picked is None or picked.chosen is None:
-            return GuideRnaResolution(
-                input_value=original, resolved_value=None, confidence=0.0, source="none"
-            )
-        return _record_to_resolution(picked.chosen, original)
+        return GuideRnaResolution(
+            input_value=original, resolved_value=None, confidence=0.0, source="none"
+        )
 
 
 class BlatEnsemblFallback:
-    """Fallback for cache misses: UCSC BLAT alignment → Ensembl overlap annotation.
+    """UCSC BLAT alignment → Ensembl overlap annotation.
 
-    Always returns a resolution (an unresolved one on BLAT failure) so the miss
-    is memoized by the cache sink rather than re-aligned on the next call.
+    Always returns a resolution (an unresolved one on BLAT failure).
     """
 
     def try_resolve(self, key: str, original: str, ctx: ResolverContext) -> GuideRnaResolution:
@@ -483,34 +360,18 @@ class BlatEnsemblFallback:
         return res
 
 
-class GuideRnaCacheSink:
-    """Write-back: persist freshly aligned guides (including misses) for reuse."""
-
-    def to_record(self, result: GuideRnaResolution, ctx: ResolverContext) -> dict | None:
-        _, species = _blat_params(ctx.organism)
-        return _resolution_to_record(result, species)
-
-    def write(self, records: list[dict]) -> None:
-        _save_to_cache(records)
-
-
 guide_pipeline: ResolverPipeline[GuideRnaResolution] = ResolverPipeline(
     tool="resolve_guide_sequences",
     result_builder=GuideRnaResultBuilder(),
     preprocessor=_uppercase_key,
-    local_lookup=GuideRnaCacheLookup(),
     fallbacks=[BlatEnsemblFallback()],
-    cache_sink=GuideRnaCacheSink(),
 )
 
 register_builtin(
     Backend.from_pipeline(
         "resolve_guide_sequences",
         guide_pipeline,
-        description=(
-            "LanceDB cache, then UCSC BLAT alignment and Ensembl REST overlap "
-            "annotation (hg38 / mm39)."
-        ),
+        description=("UCSC BLAT alignment and Ensembl REST overlap annotation (hg38 / mm39)."),
     )
 )
 
@@ -528,9 +389,9 @@ def resolve_guide_sequences(
     """Resolve guide RNA sequences to genomic coordinates and gene annotations.
 
     The work is done by the active backend for this tool (see
-    ``polycomb.resolvers.backends``). The built-in backend checks the local
-    LanceDB cache first, resolves misses via UCSC BLAT + Ensembl REST, and saves
-    results for future reuse. An installed plugin can replace it.
+    ``polycomb.resolvers.backends``). The built-in backend resolves each
+    unique sequence via UCSC BLAT + Ensembl REST. An installed plugin can
+    replace it.
 
     Parameters
     ----------

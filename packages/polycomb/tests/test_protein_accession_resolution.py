@@ -11,15 +11,13 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from polycomb.metadata_table import configure_reference_db
 from polycomb.proteins import _gget_resolve_proteins as resolve_proteins
 from polycomb.proteins import _is_uniprot_accession
 
 
 @pytest.fixture
-def gget_calls(tmp_path, monkeypatch):
+def gget_calls(monkeypatch):
     """A fake gget that resolves the symbol MKI67 and records every query."""
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
     calls = []
 
     def fake_search(query, **kwargs):
