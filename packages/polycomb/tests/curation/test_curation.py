@@ -26,6 +26,7 @@ from polycomb.curation import (
 )
 from polycomb.curation.sql import arrow_type_from_alias
 from polycomb.registry import RESOLVER_TOOLS, ResolverTool
+from polycomb.resolvers.backends import Backend, use_backend
 from polycomb.types import GeneResolution, ResolutionReport
 
 
@@ -147,6 +148,121 @@ def test_from_schema_forwards_organism_only_to_tools_that_take_it():
         "organism": "human",
         "input_type": "symbol",
     }
+
+
+def test_parse_options_reads_json_values_else_strings():
+    mod = _load_apply_resolution_pass_module()
+    assert mod._parse_options(
+        ["trim_appended_g=true", "mismatches=1", "assembly=GRCh38", "note= a=b "]
+    ) == {"trim_appended_g": True, "mismatches": 1, "assembly": "GRCh38", "note": "a=b"}
+
+
+@pytest.mark.parametrize(
+    "items, message",
+    [
+        (["trim_appended_g"], "KEY=VALUE"),
+        (["=1"], "KEY=VALUE"),
+        (["organism=human"], "--organism"),
+        (["max_hits=1", "max_hits=2"], "more than once"),
+    ],
+)
+def test_parse_options_rejects_bad_items(items, message):
+    mod = _load_apply_resolution_pass_module()
+    with pytest.raises(ValueError, match=message):
+        mod._parse_options(items)
+
+
+def _recording_gene_backend(calls: list[dict], options=frozenset({"trim"})) -> Backend:
+    def resolve(values, **kwargs):
+        calls.append(kwargs)
+        return ResolutionReport(
+            tool="resolve_genes",
+            total=len(values),
+            resolved=len(values),
+            unresolved=0,
+            ambiguous=0,
+            results=[
+                GeneResolution(
+                    input_value=v,
+                    resolved_value=v.upper(),
+                    confidence=1.0,
+                    source="test",
+                    symbol=v.upper(),
+                )
+                for v in values
+            ],
+        )
+
+    return Backend(tool="resolve_genes", resolve=resolve, options=options, source="test")
+
+
+def test_merge_forwards_options_only_to_backends_that_declare_them():
+    mod = _load_apply_resolution_pass_module()
+    merge = mod._merge_resolver_kwargs
+    with use_backend(_recording_gene_backend([])):
+        assert merge(
+            {}, tool="resolve_genes", organism=None, input_type=None, options={"trim": True}
+        ) == {"trim": True}
+        assert merge(
+            {"ontology": "cl"},
+            tool="resolve_ontology_terms",
+            organism=None,
+            input_type=None,
+            options={"trim": True},
+        ) == {"ontology": "cl"}
+
+
+def _gene_table(db_uri: str) -> None:
+    lancedb.connect(db_uri).create_table(
+        "gene_expression",
+        data=pa.table({"uid": ["aaa", "bbb"], "gene_symbol": ["brca2", "tp53"]}),
+        mode="overwrite",
+    )
+
+
+def test_main_passes_options_to_the_backend(atlas_dirs):
+    mod = _load_apply_resolution_pass_module()
+    db_uri, _audit_path = atlas_dirs
+    _gene_table(db_uri)
+    calls: list[dict] = []
+    with use_backend(_recording_gene_backend(calls)):
+        mod.main(
+            [
+                db_uri,
+                "--table=gene_expression",
+                "--tool=resolve_genes",
+                "--column=gene_symbol",
+                "--resolution-field-name=symbol",
+                "--reason=test",
+                "--organism=human",
+                "--option",
+                "trim=true",
+            ]
+        )
+    assert calls == [{"organism": "human", "input_type": "auto", "trim": True}]
+    updated = lancedb.connect(db_uri).open_table("gene_expression").to_arrow().to_pydict()
+    assert updated["gene_symbol"] == ["BRCA2", "TP53"]
+
+
+def test_main_rejects_an_undeclared_option_before_resolving(atlas_dirs, capsys):
+    mod = _load_apply_resolution_pass_module()
+    db_uri, _audit_path = atlas_dirs
+    _gene_table(db_uri)
+    calls: list[dict] = []
+    with use_backend(_recording_gene_backend(calls)), pytest.raises(SystemExit):
+        mod.main(
+            [
+                db_uri,
+                "--table=gene_expression",
+                "--tool=resolve_genes",
+                "--column=gene_symbol",
+                "--resolution-field-name=symbol",
+                "--reason=test",
+                "--option=bogus=1",
+            ]
+        )
+    assert calls == []
+    assert "does not accept option(s) ['bogus']" in capsys.readouterr().err
 
 
 def test_resolve_distinct_values_returns_tool_report():

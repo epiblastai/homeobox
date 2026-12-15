@@ -40,12 +40,26 @@ ontology id or prefix; ``--resolution-field-name resolved_value`` for the label 
 
 Tools: ``--list-tools``. Optional kwargs: ``--organism``, ``--input-type``, ``--ontology``.
 Built-in tools are listed in ``polycomb.registry``.
+
+**Backend options** (``--option KEY=VALUE``, repeatable) reach the active backend of
+the tool, which must declare them (``polycomb backends`` lists each backend's
+options); an undeclared option aborts the pass before anything is written. VALUE is
+read as JSON when it parses (``true``, ``1``, ``null``) and as a string otherwise.
+E.g. guides designed with a G prepended for U6 transcription, under the bowtie plugin:
+
+    python ... --tool resolve_guide_sequences --fanout --key-column guide_sequence \
+        --map target_start:target_start ... --organism human \
+        --option trim_appended_g=true --option assembly=GRCh38
+
+With ``--from-schema`` an option goes to each pass whose backend declares it, and it
+is an error if no planned pass does.
 """
 
 from __future__ import annotations
 
 import argparse
 import inspect
+import json
 import os
 import sys
 from typing import Any, NamedTuple
@@ -67,6 +81,7 @@ from polycomb.registry import (
     parse_crossref,
     parse_ontology,
 )
+from polycomb.resolvers.backends import get_backend
 from polycomb.types import ResolutionReport
 
 
@@ -95,6 +110,42 @@ def _parse_field_map(items: list[str]) -> dict[str, str]:
             raise ValueError(f"--map expects FIELD:COLUMN, got {item!r}")
         mapping[field] = column
     return mapping
+
+
+# Flags that set a tool's own arguments; --option must not shadow them.
+_ARGUMENT_FLAGS = {"organism": "--organism", "input_type": "--input-type", "ontology": "--ontology"}
+
+
+def _option_value(text: str) -> Any:
+    """Read an ``--option`` value as JSON when it parses, else as the literal string."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def _parse_options(items: list[str]) -> dict[str, Any]:
+    """Parse repeated ``KEY=VALUE`` strings into backend options."""
+    options: dict[str, Any] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        key = key.strip()
+        if not sep or not key:
+            raise ValueError(f"--option expects KEY=VALUE, got {item!r}")
+        if key in _ARGUMENT_FLAGS:
+            raise ValueError(f"--option {key}=... : use {_ARGUMENT_FLAGS[key]} instead")
+        if key in options:
+            raise ValueError(f"--option {key} given more than once")
+        options[key] = _option_value(value.strip())
+    return options
+
+
+def _check_backend_options(tool: str, options: dict[str, Any]) -> None:
+    """Fail before reading the table if the tool's active backend rejects ``options``."""
+    if tool not in RESOLVER_TOOLS:
+        raise ValueError(f"Unknown tool {tool!r}. Known tools: {', '.join(list_resolver_tools())}")
+    if options:
+        get_backend(tool).check_options(options)
 
 
 def _schema_table(parsed: dict, table_name: str) -> dict:
@@ -165,14 +216,22 @@ def _merge_resolver_kwargs(
     tool: str,
     organism: str | None,
     input_type: str | None,
+    options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Add ``organism`` / ``input_type`` to a pass's kwargs if its tool takes them."""
+    """Add ``organism`` / ``input_type`` and backend options to a pass's kwargs.
+
+    Each is added only if the tool takes it: ``organism`` / ``input_type`` by its
+    signature, an option by its active backend's declared ``options``.
+    """
     parameters = inspect.signature(RESOLVER_TOOLS[tool].fn).parameters
     merged = dict(pass_kwargs)
     if organism is not None and "organism" in parameters:
         merged["organism"] = organism
     if input_type is not None and "input_type" in parameters:
         merged["input_type"] = input_type
+    if options:
+        accepted = get_backend(tool).options
+        merged.update({key: value for key, value in options.items() if key in accepted})
     return merged
 
 
@@ -189,6 +248,7 @@ def apply_from_schema(
     organism: str | None,
     input_type: str | None,
     dry_run: bool,
+    options: dict[str, Any] | None = None,
 ) -> list[ApplyResult | None]:
     parsed = parsed_result_from_model(load_yaml_file(schema_path))
     schema_table = _schema_table(parsed, table_name)
@@ -202,6 +262,12 @@ def apply_from_schema(
 
     for message in skipped:
         print(f"Skip: {message}")
+
+    if options and passes:
+        accepted = set().union(*(get_backend(p.binding.tool).options for p in passes))
+        unused = sorted(set(options) - accepted)
+        if unused:
+            raise ValueError(f"--option {', '.join(unused)}: no planned pass's backend accepts it")
 
     if not passes:
         print("No resolvable schema fields to process.")
@@ -226,6 +292,7 @@ def apply_from_schema(
             tool=binding.tool,
             organism=organism,
             input_type=input_type,
+            options=options,
         )
         print(f"\n--- {planned.column} ({binding.tool}) ---")
         result = apply_resolution_pass(
@@ -458,8 +525,22 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="(resolve_ontology_terms) OLS ontology id or CURIE prefix, e.g. CL, UBERON",
     )
+    parser.add_argument(
+        "--option",
+        action="append",
+        dest="options",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Backend-specific resolver option, e.g. trim_appended_g=true; repeatable. "
+        "VALUE is parsed as JSON when it parses, else taken as a string",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+
+    try:
+        options = _parse_options(args.options)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     if args.list_tools:
         for name in list_resolver_tools():
@@ -488,6 +569,7 @@ def main(argv: list[str] | None = None) -> None:
                 organism=args.organism,
                 input_type=args.input_type,
                 dry_run=args.dry_run,
+                options=options,
             )
         except (ImportError, ValueError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -518,6 +600,12 @@ def main(argv: list[str] | None = None) -> None:
         resolver_kwargs["input_type"] = args.input_type
     if args.ontology is not None:
         resolver_kwargs["ontology"] = args.ontology
+    if args.tool and options:
+        try:
+            _check_backend_options(args.tool, options)
+        except (TypeError, ValueError) as exc:
+            parser.error(str(exc))
+    resolver_kwargs.update(options)
 
     if args.fanout:
         field_to_column = _parse_field_map(args.field_map)

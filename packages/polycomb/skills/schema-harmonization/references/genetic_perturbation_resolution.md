@@ -32,7 +32,7 @@ This reference is designed to guide you through the specific resolution consider
 - **Deduplicate before resolving guides.** Guide sequences repeat across many rows and every backend calls an external service (BLAT is rate-limited to 1/s) — resolve the distinct set, then map results back.
 - **Ambiguity → ask.** If delimiters, control labels, or join keys are ambiguous, ask the user instead of guessing.
 - **Guide resolution is the assembly-safe source for coordinates.** A reagent ID often encodes a position, but in the design assembly (commonly hg19) — putting those numbers in a GRCh38 schema is silently wrong. Re-resolving the guides lands every field in one assembly, reported in each result's `assembly`. Only parse coordinates out of identifiers once you have confirmed the assembly matches the schema.
-- **Check the guide backend's options.** `polycomb backends` lists what the active backend accepts, passed as extra keyword arguments to `resolve_guide_sequences`. The bowtie plugin, for example, takes `assembly` (the build the library was designed against; results are always in the latest build) and `trim_appended_g` (retry guides stored with a 5' G the genome lacks). The built-in backend accepts none.
+- **Check the guide backend's options.** `polycomb backends` lists what the active backend accepts, passed as extra keyword arguments to `resolve_guide_sequences`. The bowtie plugin, for example, takes `assembly` (the build the library was designed against; results are always in the latest build) and `trim_appended_g` (retry guides stored with a 5' G the genome lacks). The built-in backend accepts none. From `apply_resolution_pass.py`, pass them as `--option KEY=VALUE` (e.g. `--option trim_appended_g=true --option assembly=hg19`).
 - **Keep authoritative existing annotation.** When a library already annotates design intent (e.g. `intended_gene_name`/`intended_ensembl_gene_id`), prefer it over re-derivation — genomic overlap from `resolve_guide_sequences` is a re-derivation, the library column is the intent — and only resolve the fields the data lacks.
 - **Leftover raw columns are dropped at finalization.** Raw QC and reagent-pair columns that map to no schema field are removed by `DropColumn` in the finalization step, not during resolution.
 
@@ -183,8 +183,10 @@ python skills/schema-harmonization/scripts/apply_resolution_pass.py \
   --key-column guide_sequence \
   --map target_start:target_start --map target_end:target_end \
   --map target_strand:target_strand --map target_context:target_context \
-  --reason "resolve dual-guide CRISPRi targets via BLAT" \
+  --reason "resolve dual-guide CRISPRi targets" \
   --organism human
 ```
+
+If the library stores guides with the 5' G prepended for U6 transcription and the active backend supports it, add `--option trim_appended_g=true`; likewise `--option assembly=...` for a library designed against an older build.
 
 In this example `non-targeting` rows are excluded from the fan-out's resolution rows, so their `target_*` columns stay null; their `intended_gene_name`/`intended_ensembl_gene_id` carried the literal `"non-targeting"` from the raw column and should be nulled (a `ReplaceValue` on those columns). Use `detect_negative_control_type()` to populate a control-type field if the schema has one.
