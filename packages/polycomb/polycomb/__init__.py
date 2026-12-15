@@ -67,7 +67,7 @@ from polycomb.ncbi import (
     link_accessions,
     search_pubmed_by_title,
 )
-from polycomb.ols import OLSOntology, get_ols_ontology
+from polycomb.ols import OLSOntology, OLSRelease, get_ols_ontology, get_ols_release
 from polycomb.ontologies import (
     get_ontology_ancestors,
     get_ontology_descendants,
@@ -161,6 +161,8 @@ __all__ = [
     # Ontologies (OLS)
     "OLSOntology",
     "get_ols_ontology",
+    "OLSRelease",
+    "get_ols_release",
     "resolve_ontology_terms",
     "get_ontology_term_id",
     # Cell lines

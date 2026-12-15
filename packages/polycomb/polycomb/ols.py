@@ -4,7 +4,8 @@ OLS4 is where ontology terms resolve (see :mod:`polycomb.ontologies`). Requests
 are rate-limited (10 req/s via the shared ``ols4`` token bucket) and not cached.
 
 * **Ontologies** — :func:`get_ols_ontology` names one of the ontologies OLS
-  serves, from the list committed in :mod:`polycomb.ols_ontologies`.
+  serves, from the list committed in :mod:`polycomb.ols_ontologies`;
+  :func:`get_ols_release` fetches the release OLS has loaded.
 * **Text search** — exact or fuzzy, optionally within one ontology.
 * **Term detail lookup** — fetch full metadata for any CURIE.
 * **Obsolete term replacement** — follow ``term_replaced_by`` pointers.
@@ -91,6 +92,15 @@ def get_ols_ontology(name: str) -> OLSOntology:
     raise ValueError(
         f"Unknown ontology {name!r}: not an OLS ontology id or prefix (see polycomb.ols_ontologies)"
     )
+
+
+@dataclass(frozen=True)
+class OLSRelease:
+    """The release of an ontology OLS4 has loaded."""
+
+    version: str | None  # e.g. "2026-11-13", "3.96.0"
+    version_iri: str | None  # e.g. "http://purl.obolibrary.org/obo/cl/releases/2026-11-13/cl.owl"
+    loaded: str | None  # When OLS loaded it (ISO timestamp), not when it was released
 
 
 @dataclass
@@ -278,6 +288,40 @@ def search_ols(
 
     docs = resp.json().get("response", {}).get("docs", [])
     return [_parse_term(doc, from_search=True) for doc in docs]
+
+
+@rate_limited("ols4")
+def get_ols_release(ontology_id: str) -> OLSRelease | None:
+    """Fetch the release of an ontology OLS4 currently serves.
+
+    OLS reloads ontologies daily, so a release fetched now can differ from the
+    one an earlier search used if a reload fell in between.
+
+    Parameters
+    ----------
+    ontology_id
+        OLS ontology id, e.g. ``"cl"``.
+
+    Returns
+    -------
+    OLSRelease | None
+        ``None`` if OLS does not serve the ontology.
+    """
+    resp = requests.get(
+        f"{OLS4_BASE}/ontologies/{ontology_id.lower()}",
+        headers={"Accept": "application/json"},
+        timeout=15,
+    )
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    doc = resp.json()
+    config = doc.get("config") or {}
+    return OLSRelease(
+        version=doc.get("version") or config.get("version"),
+        version_iri=config.get("versionIri"),
+        loaded=doc.get("loaded"),
+    )
 
 
 def get_ols_term(curie: str) -> OLSTerm | None:

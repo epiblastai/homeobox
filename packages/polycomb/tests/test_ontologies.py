@@ -3,7 +3,7 @@
 import pytest
 
 from polycomb import ontologies
-from polycomb.ols import OLSTerm, get_ols_ontology
+from polycomb.ols import OLSRelease, OLSTerm, get_ols_ontology
 from polycomb.ontologies import (
     get_ontology_ancestors,
     get_ontology_descendants,
@@ -36,6 +36,8 @@ def ols(monkeypatch):
             self.hits: dict[str, list[OLSTerm]] = {}
             self.terms: dict[str, OLSTerm] = {}
             self.searches: list[tuple[str, dict]] = []
+            self.release: OLSRelease | None = None
+            self.release_requests: list[str] = []
 
         def search_ols(self, query, **kwargs):
             self.searches.append((query, kwargs))
@@ -44,7 +46,12 @@ def ols(monkeypatch):
         def get_ols_term(self, curie):
             return self.terms.get(curie)
 
+        def get_ols_release(self, ontology_id):
+            self.release_requests.append(ontology_id)
+            return self.release
+
     fake = FakeOLS()
+    monkeypatch.setattr(ontologies, "get_ols_release", fake.get_ols_release)
     monkeypatch.setattr(ontologies, "search_ols", fake.search_ols)
     monkeypatch.setattr(ontologies, "get_ols_term", fake.get_ols_term)
     return fake
@@ -143,6 +150,43 @@ def test_values_differing_only_in_case_share_one_search(ols):
     assert len(ols.searches) == 1
     assert [r.ontology_term_id for r in report.results] == ["CL:0000084"] * 3
     assert report.tool == "resolve_ontology_terms"
+
+
+CL_RELEASE = OLSRelease(
+    version="2026-11-13",
+    version_iri="http://purl.obolibrary.org/obo/cl/releases/2026-11-13/cl.owl",
+    loaded="2026-12-15T00:08:19",
+)
+
+
+def test_every_result_records_the_release_fetched_once(ols):
+    ols.release = CL_RELEASE
+    ols.hits["T cell"] = [term("CL:0000084", "T cell")]
+    ols.terms["CL:0000540"] = term("CL:0000540", "neuron")
+
+    report = resolve_ontology_terms(["T cell", "CL:0000540", "no such term"], "cl")
+
+    assert ols.release_requests == ["cl"]
+    assert [(r.ontology_release, r.ontology_release_iri) for r in report.results] == [
+        (CL_RELEASE.version, CL_RELEASE.version_iri)
+    ] * 3
+
+
+def test_release_is_none_when_ols_cannot_report_it(ols, monkeypatch):
+    ols.hits["T cell"] = [term("CL:0000084", "T cell")]
+
+    def broken(ontology_id):
+        raise ConnectionError("OLS is down")
+
+    monkeypatch.setattr(ontologies, "get_ols_release", broken)
+    result = resolve_ontology_terms(["T cell"], "CL").results[0]
+    assert result.ontology_term_id == "CL:0000084"
+    assert (result.ontology_release, result.ontology_release_iri) == (None, None)
+
+
+def test_no_values_means_no_requests(ols):
+    assert resolve_ontology_terms([], "CL").total == 0
+    assert ols.release_requests == [] and ols.searches == []
 
 
 def test_get_ontology_term_id(ols):

@@ -59,6 +59,7 @@ def _mock_empty_gget(monkeypatch) -> None:
 def _mock_empty_ols(monkeypatch) -> None:
     monkeypatch.setattr(ontologies, "search_ols", lambda *args, **kwargs: [])
     monkeypatch.setattr(ontologies, "get_ols_term", lambda *args, **kwargs: None)
+    monkeypatch.setattr(ontologies, "get_ols_release", lambda *args, **kwargs: None)
 
 
 def test_registered_resolvers_return_reports_without_reference_db(

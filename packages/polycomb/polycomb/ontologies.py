@@ -15,15 +15,21 @@ Each distinct value is resolved by the first of:
    exact synonym (0.9, ``ols_synonym``); OLS's ranking breaks ties.
 3. Otherwise unresolved.
 
+Every result, resolved or not, records the release of the ontology OLS served
+(``ontology_release``, ``ontology_release_iri``), fetched once per call. It is
+``None`` if OLS could not report it.
+
 Cell lines are not in OLS: see :mod:`polycomb.cell_lines`.
 """
 
 from polycomb.ols import (
     OLSOntology,
+    OLSRelease,
     OLSTerm,
     get_ols_children,
     get_ols_ontology,
     get_ols_parents,
+    get_ols_release,
     get_ols_term,
     search_ols,
 )
@@ -50,12 +56,15 @@ class UnresolvedOntologyBuilder:
     def build(
         self, key: str, original: str, picked: Disambiguation | None, ctx: ResolverContext
     ) -> OntologyResolution:
+        release: OLSRelease | None = ctx.extras.get("release")
         return OntologyResolution(
             input_value=original,
             resolved_value=None,
             confidence=0.0,
             source="none",
             ontology_name=ctx.extras["ontology"].label,
+            ontology_release=release.version if release else None,
+            ontology_release_iri=release.version_iri if release else None,
         )
 
 
@@ -74,9 +83,10 @@ class OLSLookup:
         self, key: str, original: str, ctx: ResolverContext
     ) -> OntologyResolution | None:
         ontology: OLSOntology = ctx.extras["ontology"]
+        release: OLSRelease | None = ctx.extras.get("release")
         text = original.strip()
 
-        curie_result = self._resolve_curie(original, ontology)
+        curie_result = self._resolve_curie(original, ontology, release)
         if curie_result is not None:
             return curie_result
 
@@ -91,13 +101,15 @@ class OLSLookup:
         ]
         for term in candidates:
             if term.label.strip().lower() == key:
-                return _resolution(original, term, 1.0, "ols", ontology)
+                return _resolution(original, term, 1.0, "ols", ontology, release)
         for term in candidates:
             if key in {syn.strip().lower() for syn in term.synonyms}:
-                return _resolution(original, term, 0.9, "ols_synonym", ontology)
+                return _resolution(original, term, 0.9, "ols_synonym", ontology, release)
         return None
 
-    def _resolve_curie(self, original: str, ontology: OLSOntology) -> OntologyResolution | None:
+    def _resolve_curie(
+        self, original: str, ontology: OLSOntology, release: OLSRelease | None
+    ) -> OntologyResolution | None:
         text = original.strip()
         if ":" not in text or ontology.prefix is None:
             return None
@@ -109,11 +121,16 @@ class OLSLookup:
             return None
         if term is None or term.is_obsolete:
             return None
-        return _resolution(original, term, 1.0, "ols_curie", ontology)
+        return _resolution(original, term, 1.0, "ols_curie", ontology, release)
 
 
 def _resolution(
-    original: str, term: OLSTerm, confidence: float, source: str, ontology: OLSOntology
+    original: str,
+    term: OLSTerm,
+    confidence: float,
+    source: str,
+    ontology: OLSOntology,
+    release: OLSRelease | None,
 ) -> OntologyResolution:
     return OntologyResolution(
         input_value=original,
@@ -122,6 +139,8 @@ def _resolution(
         source=source,
         ontology_term_id=term.obo_id,
         ontology_name=ontology.label,
+        ontology_release=release.version if release else None,
+        ontology_release_iri=release.version_iri if release else None,
     )
 
 
@@ -133,9 +152,19 @@ ontology_term_pipeline: ResolverPipeline[OntologyResolution] = ResolverPipeline(
 )
 
 
+def _release(ontology: str, values: list[str]) -> OLSRelease | None:
+    """The release OLS serves, fetched once per call; ``None`` if unavailable."""
+    if not values:
+        return None
+    try:
+        return get_ols_release(get_ols_ontology(ontology).ontology_id)
+    except Exception:
+        return None
+
+
 def _builtin_resolve_ontology_terms(values: list[str], *, ontology: str) -> ResolutionReport:
     """Built-in backend: OLS4."""
-    extras = {"ontology": get_ols_ontology(ontology)}
+    extras = {"ontology": get_ols_ontology(ontology), "release": _release(ontology, values)}
     return ontology_term_pipeline.resolve(values, tool="resolve_ontology_terms", extras=extras)
 
 

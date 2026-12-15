@@ -28,7 +28,7 @@ Each tool runs its active backend; `polycomb backends` shows which. The matching
 
 Each entry maps onto the single-column script exactly like gene symbols: one column, one `--resolution-field-name resolved_value`, one `ReplaceValue` pass.
 
-1. **Resolution succeeds** (`resolved_value` is not None) → write the canonical ontology label back into the same column. A CURIE of the ontology (`UBERON:0000948`) or an exact label match scores 1.0, an exact synonym 0.9 (`human` → `Homo sapiens`, `European` → `European ancestry`). Only terms the ontology defines count, not those it imports from other ontologies.
+1. **Resolution succeeds** (`resolved_value` is not None) → write the canonical ontology label back into the same column. A CURIE of the ontology (`UBERON:0000948`) or an exact label match scores 1.0, an exact synonym 0.9 (`human` → `Homo sapiens`, `European` → `European ancestry`). Only terms the ontology defines count, not those it imports from other ontologies. Every result records the release OLS served (`ontology_release`, e.g. `2026-11-13`, and `ontology_release_iri`); OLS reloads ontologies daily, so record it alongside the pass if reproducibility matters.
 2. **Resolution fails** (`resolved_value` is None) → keep the original value in the column. No-op pairs (canonical value already equals the distinct raw value) emit no `ReplaceValue` op.
 3. **No value** → leave the cell null. Dataset-specific labels (cluster IDs, `"Unknown"`, `"Other"`) are not ontology terms and stay as-is, unresolved.
 
