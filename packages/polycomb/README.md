@@ -23,9 +23,11 @@ is written back. Pin a build with the `snapshot` option, e.g.
 `resolve_genes(["TP53"], snapshot="ensembl-116_uniprot-2026_04")`.
 
 Set `POLYCOMB_ENSEMBL_DB` to read the tables from elsewhere, such as a local
-download of the dataset. Setting `HF_TOKEN` avoids Hugging Face's stricter
-rate limit for anonymous reads. Other organisms still use the reference cache
-below, then gget.
+download of the dataset, and `POLYCOMB_ENSEMBL_DB_STORAGE_OPTIONS` to pass
+object-store options as JSON. Setting `HF_TOKEN` avoids Hugging Face's stricter
+rate limit for anonymous reads. Genes from other organisms resolve through
+Ensembl via gget; proteins from other organisms resolve by name only, also via
+gget.
 
 ## PubChem tables (molecules)
 
@@ -37,13 +39,49 @@ CIDs match directly, and SMILES match by InChIKey, which needs RDKit (the
 `molecules` dependency group, or `pip install rdkit`); without it, SMILES go to
 live PubChem. Values the tables miss fall back to live PubChem, then ChEMBL for names. Pin a build with the
 `snapshot` option, e.g. `resolve_molecules(["aspirin"], snapshot="pubchem-2026-12-14")`,
-and set `POLYCOMB_PUBCHEM_DB` to read the tables from elsewhere.
+and set `POLYCOMB_PUBCHEM_DB` (and `POLYCOMB_PUBCHEM_DB_STORAGE_OPTIONS`) to read
+the tables from elsewhere.
+
+## Cellosaurus tables (cell lines)
+
+`resolve_cell_lines` reads Cellosaurus cell lines and synonyms published monthly
+to Hugging Face at
+[epiblastai/polycomb-cellosaurus](https://huggingface.co/datasets/epiblastai/polycomb-cellosaurus),
+in place over `hf://`. A value matches a cell line's name, accession, synonym or
+secondary accession exactly (ignoring case), then with punctuation and spaces
+ignored (`HEK-293T` finds `HEK293T`). There is no online fallback. Pin a build
+with the `snapshot` option, e.g. `resolve_cell_lines(["HeLa"], snapshot="cellosaurus-57.0")`,
+and set `POLYCOMB_CELLOSAURUS_DB` (and `POLYCOMB_CELLOSAURUS_DB_STORAGE_OPTIONS`)
+to read the tables from elsewhere.
+
+## Ontology terms
+
+`resolve_ontology_terms` has no local table: it resolves terms through the
+[Ontology Lookup Service](https://www.ebi.ac.uk/ols4/) and records the ontology
+release on each resolution.
+
+## Resolver backends
+
+Every `resolve_*` function hands its work to the tool's active backend. The
+built-in backends are the ones described above; an installed package can replace
+any of them through the `polycomb.backends` entry-point group. List the active
+backend, its source and its options for every tool with:
+
+```bash
+polycomb backends
+polycomb backends --json
+```
+
+`apply_resolution_pass.py` passes backend-specific options with a repeatable
+`--option KEY=VALUE` (for example `--option snapshot=cellosaurus-57.0`). See
+[Resolvers](https://github.com/epiblastai/homeobox/blob/main/packages/polycomb/docs/resolvers.md)
+for the plugin contract.
 
 ## Reference cache setup and maintenance
 
 Polycomb resolvers use a shared LanceDB reference cache for guide RNAs and
-organisms (genes, proteins, molecules and cell lines use their own tables;
-ontology terms resolve through OLS). The cache is optional: resolvers are expected to return structured
+organisms (genes, proteins, molecules and cell lines read the Hugging Face
+tables above; ontology terms resolve through OLS). The cache is optional: resolvers are expected to return structured
 reports when the cache is missing or empty, and several resolvers can fall back
 to online services such as Ensembl/gget, OLS, PubChem, ChEMBL, and BLAT where
 appropriate. A populated cache is still recommended for speed, reproducibility,
@@ -57,8 +95,7 @@ By default, Polycomb looks for:
 
 A prefilled cache is available for download from Hugging Face at
 [epiblastai/polycomb-lancedb](https://huggingface.co/datasets/epiblastai/polycomb-lancedb).
-It ships with a few ontologies and Ensembl, plus guide RNAs
-pre-resolved using bowtie2. Download it and point `setup` at the resulting path
+It ships with guide RNAs pre-resolved using bowtie2. Download it and point `setup` at the resulting path
 to use it as your reference cache.
 
 You can initialize an empty cache with the correct table schemas:
@@ -115,7 +152,7 @@ exact-match columns, and runs LanceDB table optimization unless disabled.
 
 ## Workflow overview
 
-An polycomb run turns a public dataset (GEO, SRA, SCP, …) into a finalized homeobox atlas. The stages are sequential; each skill assumes the previous ones have completed.
+A polycomb run turns a public dataset (GEO, SRA, SCP, …) into a finalized homeobox atlas. The stages are sequential; each skill assumes the previous ones have completed.
 
 ```mermaid
 flowchart LR
