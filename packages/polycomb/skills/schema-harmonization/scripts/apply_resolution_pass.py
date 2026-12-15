@@ -35,8 +35,8 @@ and run one single-column pass per resolvable field (see ``polycomb.registry``):
     python ... --dry-run   # validate and report only; no Lance or audit writes
 
 Ontology columns resolve with ``--tool resolve_ontology_terms --ontology CL`` (any OLS
-ontology id or prefix; ``--resolution-field-name resolved_value`` for the label or
-``ontology_term_id`` for the CURIE).
+ontology id or prefix; ``--resolution-field-name ontology_term_id``, since ontology
+columns hold CURIEs, as ``--from-schema`` writes them).
 
 Tools: ``--list-tools``. Optional kwargs: ``--organism``, ``--input-type``, ``--ontology``.
 Built-in tools are listed in ``polycomb.registry``.

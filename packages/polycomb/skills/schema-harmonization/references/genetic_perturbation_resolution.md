@@ -24,7 +24,7 @@ This reference is designed to guide you through the specific resolution consider
 
 ## Rules
 
-- **Organism as scientific name.** Resolve common organism names to scientific names with `resolve_ontology_terms(values, "NCBITaxon")` rather than hardcoding mappings, and pass the organism through to the gene and guide resolvers.
+- **Organism as a taxon CURIE.** Resolve organism names to NCBITaxon CURIEs with `resolve_ontology_terms(values, "NCBITaxon")` rather than hardcoding mappings, and pass the organism through to the gene and guide resolvers, which take the human and mouse CURIEs.
 - **One perturbation per row.** Each accession-level row must represent exactly one reagent/target. Combinatorial perturbations — combinations packed into one delimited cell, or spread across parallel column families (`guide_A`/`guide_B`) — must be split into one row per reagent **before** resolution, using the reshape ops below.
 - **Controls are not perturbations.** Use the control-detection helpers to identify control rows. If it's non-targeting, intergenic, or another control type their genetic target, if a field in the schema, should be null.
 - **Missing ≠ control.** A null or empty target does not imply a negative control.

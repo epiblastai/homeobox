@@ -14,7 +14,7 @@ When resolution succeeds (`confidence >= 0.5`, `resolved_value` is not None), us
 
 ## Rules
 
-- **Organism as scientific name.** Use `resolve_ontology_terms(values, "NCBITaxon")` to map common names to scientific names. Do not hardcode organism mappings.
+- **Organism as a taxon CURIE.** Use `resolve_ontology_terms(values, "NCBITaxon")` to map organism names to NCBITaxon CURIEs (`NCBITaxon:9606`). Do not hardcode organism mappings. `resolve_genes` takes the human and mouse CURIEs as `organism`.
 - **Strip version suffixes** from Ensembl IDs before resolution (split on `.`).
 - **Resolve per organism** when multiple organisms are detected (barnyard experiments).
 - **Old Ensembl versions:** If a large fraction of Ensembl IDs fail, attempt recovery via gene symbols.

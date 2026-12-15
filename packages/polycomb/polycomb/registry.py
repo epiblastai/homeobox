@@ -110,9 +110,13 @@ CROSSREF_BINDINGS: dict[CrossReferenceDbRegistry, ResolverBinding] = {
 
 
 def ontology_binding(ontology: OLSOntology) -> ResolverBinding:
-    """Return the resolver binding for an ontology: an OLS search within it."""
+    """Return the resolver binding for an ontology: an OLS search within it.
+
+    Ontology-aligned columns hold term CURIEs (``CL:0000084``), not labels.
+    """
     return ResolverBinding(
         tool="resolve_ontology_terms",
+        resolution_field="ontology_term_id",
         resolver_kwargs={"ontology": ontology.ontology_id},
     )
 

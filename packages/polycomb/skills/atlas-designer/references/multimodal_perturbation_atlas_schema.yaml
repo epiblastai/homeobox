@@ -262,7 +262,7 @@ feature_registry_tables:
       - name: organism
         type: str
         ontology_aligned: NCBITaxon
-        doc: 'The organism this feature belongs to, e.g. "human", "mouse"'
+        doc: 'The organism this feature belongs to, e.g. "NCBITaxon:9606", "NCBITaxon:10090"'
 
   - name: ReferenceSequenceSchema
     doc: |

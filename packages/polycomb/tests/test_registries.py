@@ -44,7 +44,7 @@ def test_ontology_binding_searches_the_named_ontology() -> None:
     binding = ontology_binding(parse_ontology("HSAPDV"))
     assert binding.tool == "resolve_ontology_terms"
     assert binding.tool in RESOLVER_TOOLS
-    assert binding.resolution_field == "resolved_value"
+    assert binding.resolution_field == "ontology_term_id"
     assert binding.resolver_kwargs == {"ontology": "hsapdv"}
     assert binding.mode == "single"
 

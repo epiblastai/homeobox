@@ -11,6 +11,7 @@ from typing import Literal
 
 from polycomb import ensembl_tables
 from polycomb.metadata_table import ORGANISMS_TABLE, open_reference_table_or_none
+from polycomb.organisms import organism_name
 from polycomb.resolvers import Disambiguation, ResolverContext, ResolverPipeline
 from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import GeneResolution, ResolutionReport
@@ -96,8 +97,9 @@ def _scientific_name_for_organism(organism: str) -> str | None:
 
     Common names need a row in the organisms table (human and mouse are built
     in); a scientific name such as ``"danio_rerio"`` or ``"Danio rerio"`` is
-    used as given.
+    used as given, and so are the NCBITaxon CURIEs of human and mouse.
     """
+    organism = organism_name(organism)
     record = _try_get_organism_record(organism)
     if record is not None:
         return record["scientific_name"]

@@ -76,7 +76,7 @@ a single marker inline; put multiple markers under a `markers:` block (they emit
 | `stable_uid: true` | — | This field's value is the canonical stable identity (at most one per table). |
 | `registry_key` | `{target_schema, target_field?}` | A scalar column references another schema's field (default `target_field: uid`). |
 | `polymorphic_registry_key` | `{type_field, target_field?, variants}` | A value column references different schemas, selected by a parallel discriminator column. |
-| `ontology_aligned` | `{ontology_name}` (shorthand: bare string) | A column aligns to an ontology. |
+| `ontology_aligned` | `{ontology_name}` (shorthand: bare string) | A column aligns to an ontology: it holds term CURIEs (`CL:0000084`), not labels. |
 | `cross_reference` | `{database_name}` (shorthand: bare string) | A column references an external database record. |
 | `summary` | `{target_schema, target_field, op}` | A column is derived by aggregating another schema (`op`: `count`, `nunique`, `unique`). |
 

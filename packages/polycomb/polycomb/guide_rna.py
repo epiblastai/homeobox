@@ -24,6 +24,7 @@ from polycomb.metadata_table import (
     GuideRnaRecord,
     get_reference_db_or_none,
 )
+from polycomb.organisms import organism_name
 from polycomb.resolvers import (
     Disambiguation,
     LookupHit,
@@ -424,8 +425,9 @@ def _save_to_cache(records: list[dict]) -> None:
 
 def _blat_params(organism: str | None) -> tuple[str, str]:
     """Return ``(assembly, species)`` for the BLAT backend, or raise for other organisms."""
-    assembly = _ASSEMBLY_MAP.get(organism)
-    species = _SPECIES_MAP.get(organism)
+    name = organism_name(organism) if organism else organism
+    assembly = _ASSEMBLY_MAP.get(name)
+    species = _SPECIES_MAP.get(name)
     if assembly is None or species is None:
         raise ValueError(
             f"Unsupported organism '{organism}'. Supported: {list(_ASSEMBLY_MAP.keys())}"
@@ -574,8 +576,8 @@ def annotate_genomic_coordinates(
     ResolutionReport
         One ``GuideRnaResolution`` per input coordinate.
     """
-    species = _SPECIES_MAP.get(organism)
-    assembly = _ASSEMBLY_MAP.get(organism)
+    species = _SPECIES_MAP.get(organism_name(organism))
+    assembly = _ASSEMBLY_MAP.get(organism_name(organism))
     if species is None:
         raise ValueError(
             f"Unsupported organism '{organism}'. Supported: {list(_SPECIES_MAP.keys())}"

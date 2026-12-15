@@ -219,7 +219,8 @@ class PolymorphicRegistryKeyField:
 class OntologyAlignedField:
     """Runtime metadata marking a schema field as aligned to an ontology.
 
-    This marker is informational only. It is not written to Arrow metadata and
+    The field holds CURIEs of terms in that one ontology (``CL:0000084``,
+    ``NCBITaxon:9606``), not labels. This marker is informational only. It is not written to Arrow metadata and
     does not add validation or database constraints.
     """
 

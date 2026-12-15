@@ -16,6 +16,8 @@ from pathlib import Path
 
 import requests
 
+from polycomb.organisms import organism_name
+
 logger = logging.getLogger(__name__)
 
 _CACHE_DIR = Path.home() / ".cache" / "polycomb" / "assembly_reports"
@@ -244,7 +246,7 @@ def get_assembly_report(organism: str, assembly: str) -> AssemblyReport:
     Parameters
     ----------
     organism
-        Common name: ``"human"`` or ``"mouse"``.
+        Common name: ``"human"`` or ``"mouse"``, or its NCBITaxon CURIE.
     assembly
         Assembly name: ``"GRCh38"``, ``"GRCm39"``, ``"GRCm38"``.
 
@@ -253,6 +255,7 @@ def get_assembly_report(organism: str, assembly: str) -> AssemblyReport:
     AssemblyReport
         Parsed report with multi-key lookup.
     """
+    organism = organism_name(organism)
     key = (organism, assembly)
     if key not in _report_cache:
         text = _download_report(organism, assembly)

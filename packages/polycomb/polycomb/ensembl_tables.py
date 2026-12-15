@@ -34,6 +34,7 @@ from collections.abc import Callable
 import lancedb
 from homeobox.util import sql_escape
 
+from polycomb.organisms import organism_name
 from polycomb.resolvers.pipeline import (
     Disambiguation,
     LookupHit,
@@ -88,7 +89,7 @@ def scientific_name(organism: str | None) -> str | None:
     """``homo_sapiens`` or ``mus_musculus`` for any name of them, else None."""
     if not organism:
         return None
-    return _ORGANISM_NAMES.get(organism.strip().lower().replace(" ", "_"))
+    return _ORGANISM_NAMES.get(organism_name(organism).strip().lower().replace(" ", "_"))
 
 
 @functools.cache
