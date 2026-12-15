@@ -94,6 +94,7 @@ obs_tables:
       - name: cell_line
         type: str | None
         cross_reference: Cellosaurus
+        doc: 'Cellosaurus accession, e.g. "CVCL_0030"'
       - name: cell_type
         type: str | None
         ontology_aligned: CL

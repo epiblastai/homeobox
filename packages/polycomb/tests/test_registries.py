@@ -56,6 +56,12 @@ def test_crossref_binding_ensembl() -> None:
     assert binding.resolver_kwargs == {"input_type": "ensembl_id"}
 
 
+def test_crossref_binding_cellosaurus_writes_the_accession() -> None:
+    binding = crossref_binding(CrossReferenceDbRegistry.CELLOSAURUS)
+    assert binding.tool == "resolve_cell_lines"
+    assert binding.resolution_field == "cellosaurus_id"
+
+
 def test_crossref_binding_doi_is_none() -> None:
     assert crossref_binding(CrossReferenceDbRegistry.DOI).mode == "none"
 

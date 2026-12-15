@@ -96,7 +96,10 @@ CROSSREF_BINDINGS: dict[CrossReferenceDbRegistry, ResolverBinding] = {
         resolution_field="pubchem_cid",
         resolver_kwargs={"input_type": "cid"},
     ),
-    CrossReferenceDbRegistry.CELLOSAURUS: ResolverBinding(tool="resolve_cell_lines"),
+    CrossReferenceDbRegistry.CELLOSAURUS: ResolverBinding(
+        tool="resolve_cell_lines",
+        resolution_field="cellosaurus_id",
+    ),
     CrossReferenceDbRegistry.ENSEMBL_BIOMART: _CROSSREF_NONE,
     CrossReferenceDbRegistry.NCBI_GENE: _CROSSREF_NONE,
     CrossReferenceDbRegistry.NCBI_TAXONOMY: _CROSSREF_NONE,
