@@ -1,9 +1,9 @@
 """LanceModel schemas and DB helpers for self-hosted reference databases.
 
-Tables: organisms, ontology terms, and guide RNAs. (Genes, proteins, molecules
-and cell lines resolve against their own tables instead: see
-``polycomb.ensembl_tables``, ``polycomb.pubchem_tables`` and
-``polycomb.cellosaurus_tables``.)
+Tables: organisms and guide RNAs. (Genes, proteins, molecules and cell lines
+resolve against their own tables instead: see ``polycomb.ensembl_tables``,
+``polycomb.pubchem_tables`` and ``polycomb.cellosaurus_tables``. Ontology terms
+resolve through OLS: see ``polycomb.ontologies``.)
 Stored in a single LanceDB at ``~/.cache/polycomb/reference_db/`` by default,
 or at the path configured in ``~/.polycomb/config.json``.
 """
@@ -18,7 +18,6 @@ from lancedb.pydantic import LanceModel
 
 # Table name constants
 ORGANISMS_TABLE = "organisms"
-ONTOLOGY_TERMS_TABLE = "ontology_terms"
 GUIDE_RNAS_TABLE = "guide_rnas"
 
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".polycomb", "config.json")
@@ -58,37 +57,6 @@ class OrganismRecord(LanceModel):
     ncbi_taxonomy_id: int
     ensembl_prefix: str | None = None
     ensembl_species_name: str
-
-
-class OntologyTermRecord(LanceModel):
-    """Unified table for all ontologies (CL, UBERON, MONDO, EFO, etc.).
-
-    Parameters
-    ----------
-    ontology_term_id:
-        CURIE primary key, e.g. ``"CL:0000540"``.
-    ontology_prefix:
-        Ontology namespace prefix, e.g. ``"CL"``, ``"UBERON"``.
-    name:
-        Human-readable term name, e.g. ``"neuron"``.
-    definition:
-        Term definition text from the ontology, if available.
-    synonyms:
-        Pipe-delimited synonym text for FTS indexing,
-        e.g. ``"nerve cell | neuronal cell | neurone"``.
-    parent_ids:
-        ``is_a`` parent term IDs for hierarchy traversal.
-    is_obsolete:
-        Whether this term is marked obsolete in the ontology.
-    """
-
-    ontology_term_id: str
-    ontology_prefix: str
-    name: str
-    definition: str | None
-    synonyms: str | None
-    parent_ids: list[str]
-    is_obsolete: bool
 
 
 class GuideRnaRecord(LanceModel):
@@ -148,7 +116,6 @@ class GuideRnaRecord(LanceModel):
 
 REFERENCE_TABLE_SCHEMAS: dict[str, type[LanceModel]] = {
     ORGANISMS_TABLE: OrganismRecord,
-    ONTOLOGY_TERMS_TABLE: OntologyTermRecord,
     GUIDE_RNAS_TABLE: GuideRnaRecord,
 }
 

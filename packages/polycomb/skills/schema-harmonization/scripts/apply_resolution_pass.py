@@ -34,13 +34,18 @@ and run one single-column pass per resolvable field (see ``polycomb.registry``):
 
     python ... --dry-run   # validate and report only; no Lance or audit writes
 
-Tools: ``--list-tools``. Optional kwargs: ``--organism``, ``--input-type``.
+Ontology columns resolve with ``--tool resolve_ontology_terms --ontology CL`` (any OLS
+ontology id or prefix; ``--resolution-field-name resolved_value`` for the label or
+``ontology_term_id`` for the CURIE).
+
+Tools: ``--list-tools``. Optional kwargs: ``--organism``, ``--input-type``, ``--ontology``.
 Built-in tools are listed in ``polycomb.registry``.
 """
 
 from __future__ import annotations
 
 import argparse
+import inspect
 import os
 import sys
 from typing import Any, NamedTuple
@@ -114,7 +119,7 @@ def _binding_for_field(field: dict) -> tuple[ResolverBinding, str] | None:
     ontology = field.get("ontology_aligned")
     if isinstance(ontology, dict) and isinstance(ontology.get("ontology_name"), str):
         authority = parse_ontology(ontology["ontology_name"])
-        return ontology_binding(authority), authority.value
+        return ontology_binding(authority), authority.label
 
     cross_reference = field.get("cross_reference")
     if isinstance(cross_reference, dict) and isinstance(cross_reference.get("database_name"), str):
@@ -141,12 +146,6 @@ def plan_schema_resolution_passes(
         if binding.mode == "none":
             skipped.append(f"{column} ({authority_label}): no registered resolver")
             continue
-        if binding.mode == "custom":
-            skipped.append(
-                f"{column} ({authority_label}): custom resolver "
-                f"({binding.tool}); run resolve_ontology_terms manually"
-            )
-            continue
 
         passes.append(
             SchemaResolutionPass(
@@ -163,13 +162,16 @@ def plan_schema_resolution_passes(
 def _merge_resolver_kwargs(
     pass_kwargs: dict[str, Any],
     *,
+    tool: str,
     organism: str | None,
     input_type: str | None,
 ) -> dict[str, Any]:
+    """Add ``organism`` / ``input_type`` to a pass's kwargs if its tool takes them."""
+    parameters = inspect.signature(RESOLVER_TOOLS[tool].fn).parameters
     merged = dict(pass_kwargs)
-    if organism is not None:
+    if organism is not None and "organism" in parameters:
         merged["organism"] = organism
-    if input_type is not None:
+    if input_type is not None and "input_type" in parameters:
         merged["input_type"] = input_type
     return merged
 
@@ -188,13 +190,15 @@ def apply_from_schema(
     input_type: str | None,
     dry_run: bool,
 ) -> list[ApplyResult | None]:
-    # TODO: passes are planned for every resolvable schema field, including nullable
-    # ones the table legitimately has no column for (a dataset with no disease or
-    # tissue annotation). The first such field aborts the whole run in _read_column,
-    # so any pass planned after it never executes. Skip absent columns instead.
     parsed = parsed_result_from_model(load_yaml_file(schema_path))
     schema_table = _schema_table(parsed, table_name)
     passes, skipped = plan_schema_resolution_passes(schema_table)
+
+    # A nullable schema field may have no column in this table (a dataset with
+    # no disease annotation): skip it rather than abort the remaining passes.
+    columns = set(_table_columns(lance_db_path, table_name))
+    skipped += [f"{p.column}: not in {table_name!r}" for p in passes if p.column not in columns]
+    passes = [p for p in passes if p.column in columns]
 
     for message in skipped:
         print(f"Skip: {message}")
@@ -219,6 +223,7 @@ def apply_from_schema(
         )
         pass_kwargs = _merge_resolver_kwargs(
             planned.resolver_kwargs,
+            tool=binding.tool,
             organism=organism,
             input_type=input_type,
         )
@@ -448,6 +453,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--reason", required=False)
     parser.add_argument("--organism", default=None)
     parser.add_argument("--input-type", default=None, dest="input_type")
+    parser.add_argument(
+        "--ontology",
+        default=None,
+        help="(resolve_ontology_terms) OLS ontology id or CURIE prefix, e.g. CL, UBERON",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
@@ -461,9 +471,10 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--from-schema cannot be combined with --fanout")
         if not args.schema:
             parser.error("--schema is required with --from-schema")
-        if any([args.tool, args.column, args.resolution_field_name]):
+        if any([args.tool, args.column, args.resolution_field_name, args.ontology]):
             parser.error(
-                "--from-schema sets --tool, --column, and --resolution-field-name from the schema; "
+                "--from-schema sets --tool, --column, --resolution-field-name and --ontology "
+                "from the schema; "
                 "do not pass them manually"
             )
 
@@ -505,6 +516,8 @@ def main(argv: list[str] | None = None) -> None:
         resolver_kwargs["organism"] = args.organism
     if args.input_type is not None:
         resolver_kwargs["input_type"] = args.input_type
+    if args.ontology is not None:
+        resolver_kwargs["ontology"] = args.ontology
 
     if args.fanout:
         field_to_column = _parse_field_map(args.field_map)

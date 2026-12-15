@@ -8,9 +8,9 @@ check than the last, and each a hard failure with an informative error:
    Catches unknown keys, malformed markers, and bad field/enum payloads.
 2. **Registries** — check every ``ontology_aligned`` / ``cross_reference`` marker
    value against ``polycomb.registry`` (the same ``parse_ontology`` /
-   ``parse_crossref`` resolution tooling uses). The IR carries these as bare
-   strings, so this is the only place a typo or a wrong-cased authority is
-   caught before harmonization.
+   ``parse_crossref`` resolution tooling uses): ontologies must be served by
+   OLS, cross-reference databases registered. The IR carries these as bare
+   strings, so this is the only place a typo is caught before harmonization.
 3. **Emit** — generate ``schema.py`` source (``homeobox.schema.emit``), which
    runs the output through ``ast.parse``. A clean return guarantees valid Python.
 4. **Exec** — execute the generated source so every class is defined. This is
@@ -40,9 +40,11 @@ def check_registry_values(model: SchemaModel) -> None:
 
     ``ontology_aligned`` and ``cross_reference`` markers carry bare strings in the
     IR; resolution tooling later parses them with ``parse_ontology`` /
-    ``parse_crossref``, which match by registry *value* (e.g. ``NCBITaxon``, not
-    the member name ``NCBITAXON``). Validate every marker the same way so a wrong
-    authority fails here rather than silently at harmonization time.
+    ``parse_crossref``. An ontology may be any OLS ontology, named by OLS id or
+    CURIE prefix in any case (``NCBITaxon``, ``ncbitaxon``); a cross-reference
+    database must match a ``CrossReferenceDbRegistry`` value exactly. Validate
+    every marker the same way so a wrong authority fails here rather than
+    silently at harmonization time.
     """
     tables = [
         *model.obs_tables,

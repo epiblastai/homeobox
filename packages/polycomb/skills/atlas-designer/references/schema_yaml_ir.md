@@ -122,7 +122,7 @@ Polymorphic key (the discriminator column is a plain parallel list):
 Rules:
 
 - Name registry-key references `*_uid` / `*_uids`.
-- `ontology_name` / `database_name` must be the **value** string of a member of `polycomb.registry.OntologyRegistry` (`CL`, `UBERON`, `MONDO`, `NCBITaxon`, `EFO`, `HsapDv`, `MmusDv`, `HANCESTRO`) or `CrossReferenceDbRegistry` (`ENSEMBL`, `UniProt`, `PubChem`, `Cellosaurus`, `DOI`, `PubMed`, `GenBank`, `RefSeq`, `InChI`, `ChEMBL`, …) — note the mixed casing; resolution tooling matches by value (`parse_ontology` / `parse_crossref`), not by the upper-cased member name. The IR carries these as bare strings and does not import the registry, so `scripts/validate_schema_ir.py` checks them against the registry for you.
+- `ontology_name` must name an ontology served by OLS, by OLS id or CURIE prefix in any case (`CL`, `UBERON`, `MONDO`, `NCBITaxon`, `EFO`, `HsapDv`, `MmusDv`, `HANCESTRO`, `PATO`, …; the full list is `polycomb/ols_ontologies.py`). Prefer the CURIE prefix's own casing (`NCBITaxon`). `database_name` must be the exact **value** string of a `polycomb.registry.CrossReferenceDbRegistry` member (`ENSEMBL`, `UniProt`, `PubChem`, `Cellosaurus`, `DOI`, `PubMed`, `GenBank`, `RefSeq`, `InChI`, `ChEMBL`, …) — note the mixed casing. The IR carries these as bare strings and does not import the registry, so `scripts/validate_schema_ir.py` checks them for you (`parse_ontology` / `parse_crossref`).
 - Prefer `polymorphic_registry_key` over hand-rolled parallel columns for polymorphic references.
 - Declare `summary` markers on the `dataset_table` to document aggregates over the obs table; use the obs class name as `target_schema`.
 

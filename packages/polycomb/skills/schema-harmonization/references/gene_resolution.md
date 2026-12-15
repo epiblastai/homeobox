@@ -14,7 +14,7 @@ When resolution succeeds (`confidence >= 0.5`, `resolved_value` is not None), us
 
 ## Rules
 
-- **Organism as scientific name.** Use `resolve_organisms()` to map common names to scientific names. Do not hardcode organism mappings.
+- **Organism as scientific name.** Use `resolve_ontology_terms(values, "NCBITaxon")` to map common names to scientific names. Do not hardcode organism mappings.
 - **Strip version suffixes** from Ensembl IDs before resolution (split on `.`).
 - **Resolve per organism** when multiple organisms are detected (barnyard experiments).
 - **Old Ensembl versions:** If a large fraction of Ensembl IDs fail, attempt recovery via gene symbols.

@@ -95,7 +95,11 @@ class CellLineResolution(Resolution):
 @dataclass
 class OntologyResolution(Resolution):
     ontology_term_id: str | None = None  # e.g., "CL:0000540", "UBERON:0002048"
-    ontology_name: str | None = None  # e.g., "Cell Ontology", "UBERON"
+    ontology_name: str | None = None  # CURIE prefix, e.g. "CL", "UBERON"
+    # Release of the ontology OLS had loaded, e.g. "2026-11-13" (CL), "3.96.0" (EFO)
+    ontology_release: str | None = None
+    # IRI of that release, e.g. "http://purl.obolibrary.org/obo/cl/releases/2026-11-13/cl.owl"
+    ontology_release_iri: str | None = None
 
 
 @dataclass

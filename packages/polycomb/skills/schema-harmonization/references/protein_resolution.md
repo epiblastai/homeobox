@@ -26,24 +26,24 @@ This reference is designed to guide you through the specific resolution consider
 - **`resolved_value` is the UniProt accession, not a name.** Map it to whatever column the schema uses for the UniProt ID; the human-readable protein name is a separate field. Map both (plus `gene_name`/`sequence`/`sequence_length`) to their schema columns in the same fan-out, and map only the fields the schema actually declares — never canonicalize the name column to an accession and call it the name.
 - **Investigate unresolved names.** `resolve_proteins` already tries names, gene names, and accessions, so a miss usually means a stray suffix or clone tag (`CD8a (clone RPA-T8)` → `CD8a`). Normalize the name with an explicit `ReplaceValue`/`SetColumn` and re-run, rather than accepting a low resolution rate.
 - **Keep authoritative existing annotation.** If the raw table already carries a trustworthy accession or gene name (e.g. from the vendor), prefer it over re-derivation and only fan out the fields it lacks.
-- **Organism as scientific name.** Use `resolve_organisms()` to canonicalize the organism column to its NCBITaxon name (e.g. `"Homo sapiens"`); do not hardcode mappings. `resolve_proteins` only echoes the organism context you pass in — it is not an organism resolver.
+- **Organism as scientific name.** Use `resolve_ontology_terms(values, "NCBITaxon")` to canonicalize the organism column to its NCBITaxon name (e.g. `"Homo sapiens"`); do not hardcode mappings. `resolve_proteins` only echoes the organism context you pass in — it is not an organism resolver.
 - **Isotype controls are NOT caught by `is_control_label()`.** It returns `False` for `IgG1`, `IgG2a`, `mouse-IgG1`, `isotype control`, etc. Detect them explicitly (patterns like `IgG1/2a/2b/2c`, `IgM`, `IgA`, `IgD`, `IgE`, plus `isotype` and `mouse-/rat-IgG*` prefixes).
 - **Don't invent identity for non-proteins.** Controls and non-protein agents get a null UniProt accession — never fabricate one. Where the schema has a flag for them, set it deliberately; where control status is owned by another resolver, just leave the protein columns null.
-- **Assume human** unless the dataset metadata specifies another organism, in which case pass that organism through to `resolve_proteins` and `resolve_organisms`.
+- **Assume human** unless the dataset metadata specifies another organism, in which case pass that organism through to `resolve_proteins`.
 - **Align before resolving.** Any single-column pass resolves and writes back within the **same** `--column`, so first bring the raw name column to its schema field name with a `schema_align` `RenameColumn` transaction. A fan-out key column may instead stay as a raw staging column that finalization drops.
 - **Leftover raw columns are dropped at finalization.** Raw name/clone/QC columns that map to no schema field are removed by `DropColumn` in the finalization step, not during resolution.
 
 ## Tools
 
 ```python
-from polycomb import resolve_proteins, resolve_organisms
+from polycomb import resolve_proteins, resolve_ontology_terms
 from polycomb.types import ProteinResolution, ResolutionReport
 ```
 
 | Tool | Input | What it finds (resolver result fields) | Use it to fill |
 |------|-------|-----------------------------------------|----------------|
 | `resolve_proteins(values, organism="human")` | Protein names, gene names, UniProt accessions, or a mix | `uniprot_id`, `protein_name`, `gene_name`, `organism`, `sequence`, `sequence_length` (`resolved_value` == `uniprot_id`) | the protein-identity columns, via fan-out |
-| `resolve_organisms(values)` | Common or scientific organism names | NCBITaxon canonical name | the `organism` column |
+| `resolve_ontology_terms(values, "NCBITaxon")` | Common or scientific organism names | NCBITaxon canonical name | the `organism` column |
 
 `resolve_proteins` returns a `ResolutionReport` (`total`, `resolved`, `unresolved`, `ambiguous`, `results`) with one `ProteinResolution` per input value. Both tools are registered with `apply_resolution_pass.py` (confirm with `--list-tools`).
 
@@ -75,7 +75,7 @@ Resolve the organism column as its own single-column pass (often a near-constant
 python skills/schema-harmonization/scripts/apply_resolution_pass.py \
   <path/to/lance_db> \
   --table <table> \
-  --tool resolve_organisms \
+  --tool resolve_ontology_terms --ontology NCBITaxon \
   --column <organism_col> \
   --resolution-field-name resolved_value \
   --reason "canonicalize organism to NCBITaxon"
@@ -130,7 +130,7 @@ Sequence the work as stage the key → fan out → resolve organism → flag con
 |-------|------------|
 | Stage the name | Keep `ab_target` (or `RenameColumn` it to a staging column) as the fan-out key. If it is not itself a schema field, it is dropped at finalization rather than renamed into one. |
 | Resolve (fan-out) | `resolve_proteins` on the distinct names, fanning each resolver field into its schema column (command above). One reference lookup per distinct name; controls and misses resolve nothing. |
-| Organism | One single-column `resolve_organisms` pass on the organism column (or `AddColumn` it as a constant if the panel is single-organism and the column is absent). |
+| Organism | One single-column `resolve_ontology_terms --ontology NCBITaxon` pass on the organism column (or `AddColumn` it as a constant if the panel is single-organism and the column is absent). |
 | Controls | Set the CLR-control flag from the isotype pattern (above). |
 | Finalize | `DropColumn` the staging name column and any clone/QC columns that map to no schema field. |
 

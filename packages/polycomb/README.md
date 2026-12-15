@@ -41,9 +41,9 @@ and set `POLYCOMB_PUBCHEM_DB` to read the tables from elsewhere.
 
 ## Reference cache setup and maintenance
 
-Polycomb resolvers use a shared LanceDB reference cache for fast local lookup of
-genes, proteins, ontology terms, guide RNAs, organisms, and cell lines
-(molecules use the PubChem tables above). The cache is optional: resolvers are expected to return structured
+Polycomb resolvers use a shared LanceDB reference cache for guide RNAs and
+organisms (genes, proteins, molecules and cell lines use their own tables;
+ontology terms resolve through OLS). The cache is optional: resolvers are expected to return structured
 reports when the cache is missing or empty, and several resolvers can fall back
 to online services such as Ensembl/gget, OLS, PubChem, ChEMBL, and BLAT where
 appropriate. A populated cache is still recommended for speed, reproducibility,
@@ -104,7 +104,7 @@ Useful maintenance variants:
 ```bash
 polycomb optimize-cache --db-path /path/to/reference_db
 polycomb optimize-cache --dry-run
-polycomb optimize-cache --tables ontology_terms guide_rnas
+polycomb optimize-cache --tables guide_rnas
 polycomb optimize-cache --skip-indexes
 polycomb optimize-cache --skip-optimize
 ```
@@ -194,7 +194,7 @@ Harmonize every staged table to its target schema class. Mutations go through th
 
 | Script | Purpose |
 |--------|---------|
-| `skills/schema-harmonization/scripts/apply_resolution_pass.py` | Run a single resolver (`resolve_genes`, `resolve_cell_types`, …) on one column, or fan out a multi-field resolver with `--fanout`. |
+| `skills/schema-harmonization/scripts/apply_resolution_pass.py` | Run a single resolver (`resolve_genes`, `resolve_ontology_terms`, …) on one column, or fan out a multi-field resolver with `--fanout`. |
 
 Most harmonization work is custom curation transactions planned per table; the script accelerates the common single-column resolution passes.
 

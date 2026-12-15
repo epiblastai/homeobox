@@ -9,17 +9,16 @@ from polycomb.registry import RESOLVER_TOOLS
 from polycomb.types import GuideRnaResolution, ResolutionReport
 
 SAMPLES = {
-    "resolve_assays": ["single-cell RNA sequencing"],
     "resolve_cell_lines": ["HeLa"],
-    "resolve_cell_types": ["T cell"],
-    "resolve_diseases": ["asthma"],
     "resolve_genes": ["TP53"],
     "resolve_guide_sequences": ["GAGTCCGAGCAGAAGAAGA"],
     "resolve_molecules": ["DMSO"],
-    "resolve_organisms": ["human"],
+    "resolve_ontology_terms": ["T cell"],
     "resolve_proteins": ["TP53"],
-    "resolve_tissues": ["heart"],
 }
+
+# Arguments a tool needs beyond its values.
+KWARGS = {"resolve_ontology_terms": {"ontology": "CL"}}
 
 
 def _mock_guide_fallback(monkeypatch) -> None:
@@ -60,6 +59,7 @@ def _mock_empty_gget(monkeypatch) -> None:
 def _mock_empty_ols(monkeypatch) -> None:
     monkeypatch.setattr(ontologies, "search_ols", lambda *args, **kwargs: [])
     monkeypatch.setattr(ontologies, "get_ols_term", lambda *args, **kwargs: None)
+    monkeypatch.setattr(ontologies, "get_ols_release", lambda *args, **kwargs: None)
 
 
 def test_registered_resolvers_return_reports_without_reference_db(
@@ -71,7 +71,7 @@ def test_registered_resolvers_return_reports_without_reference_db(
     configure_reference_db(str(tmp_path / "missing_reference_db"))
 
     for name, tool in RESOLVER_TOOLS.items():
-        report = tool.fn(**{tool.values_param: SAMPLES[name]})
+        report = tool.fn(**{tool.values_param: SAMPLES[name]}, **KWARGS.get(name, {}))
         assert isinstance(report, ResolutionReport)
         assert report.total == 1
 
@@ -87,6 +87,6 @@ def test_registered_resolvers_return_reports_with_empty_reference_db(
     configure_reference_db(db_path)
 
     for name, tool in RESOLVER_TOOLS.items():
-        report = tool.fn(**{tool.values_param: SAMPLES[name]})
+        report = tool.fn(**{tool.values_param: SAMPLES[name]}, **KWARGS.get(name, {}))
         assert isinstance(report, ResolutionReport)
         assert report.total == 1

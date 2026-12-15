@@ -10,21 +10,13 @@ from typing import Any
 from polycomb.metadata_table import (
     DEFAULT_REFERENCE_DB_PATH,
     GUIDE_RNAS_TABLE,
-    ONTOLOGY_TERMS_TABLE,
     initialize_reference_db,
     open_reference_db,
     write_reference_db_config,
 )
 
-FTS_INDEXES = [
-    (ONTOLOGY_TERMS_TABLE, "name"),
-    (ONTOLOGY_TERMS_TABLE, "synonyms"),
-]
-
 SCALAR_INDEXES = [
     (GUIDE_RNAS_TABLE, "guide_sequence", "BTREE"),
-    (ONTOLOGY_TERMS_TABLE, "ontology_prefix", "BITMAP"),
-    (ONTOLOGY_TERMS_TABLE, "is_obsolete", "BITMAP"),
     (GUIDE_RNAS_TABLE, "organism", "BITMAP"),
 ]
 
@@ -93,34 +85,6 @@ def _cmd_optimize_cache(args: argparse.Namespace) -> int:
     counts = {"created": 0, "optimized": 0, "skipped": 0, "failed": 0}
 
     if not args.skip_indexes:
-        for table_name, column in FTS_INDEXES:
-            if not _selected(table_name, selected_tables):
-                continue
-            if table_name not in existing_tables:
-                print(f"SKIP {table_name}.{column}: table not found")
-                counts["skipped"] += 1
-                continue
-            table = db.open_table(table_name)
-            if column not in _field_names(table):
-                print(f"SKIP {table_name}.{column}: column not found")
-                counts["skipped"] += 1
-                continue
-            if not _table_has_rows(table):
-                print(f"SKIP {table_name}.{column}: table is empty")
-                counts["skipped"] += 1
-                continue
-            if args.dry_run:
-                print(f"DRY-RUN FTS {table_name}.{column}")
-                continue
-            try:
-                table.create_fts_index(column, replace=True)
-            except Exception as exc:
-                print(f"FAIL FTS {table_name}.{column}: {exc}")
-                counts["failed"] += 1
-            else:
-                print(f"OK FTS {table_name}.{column}")
-                counts["created"] += 1
-
         for table_name, column, index_type in SCALAR_INDEXES:
             if not _selected(table_name, selected_tables):
                 continue
