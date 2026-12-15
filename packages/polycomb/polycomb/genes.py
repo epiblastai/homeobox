@@ -6,16 +6,26 @@ gget, in two lanes on the shared resolver pipeline: symbols through
 ``gget.search`` and Ensembl IDs through ``gget.info``.
 """
 
+import logging
 import re
 from typing import Literal
 
+import requests
+
 from polycomb import ensembl_tables
-from polycomb.metadata_table import ORGANISMS_TABLE, open_reference_table_or_none
+from polycomb._rate_limit import rate_limited
 from polycomb.resolvers import Disambiguation, ResolverContext, ResolverPipeline
 from polycomb.resolvers.backends import Backend, register_builtin, run_backend
 from polycomb.types import GeneResolution, ResolutionReport
 
+logger = logging.getLogger(__name__)
+
 _ENSEMBL_ID_RE = re.compile(r"^ENS[A-Z]*G\d+(\.\d+)?$")
+# The species part of an Ensembl gene ID: "ENSG" (human), "ENSMUSG" (mouse), …
+_ENSEMBL_GENE_PREFIX_RE = re.compile(r"^(ENS[A-Z]*?G)\d")
+_ORGANISM_BY_ENSEMBL_PREFIX = {"ENSG": "human", "ENSMUSG": "mouse"}
+
+_ENSEMBL_SPECIES_URL = "https://rest.ensembl.org/info/species"
 
 # Accession-based placeholder symbols assigned by GENCODE (e.g., AC134879.3, AL590822.2)
 _ACCESSION_PLACEHOLDER_RE = re.compile(r"^[A-Z]{2}\d{6}\.\d+$")
@@ -46,64 +56,85 @@ def is_placeholder_symbol(symbol: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Organism cache
+# Organism names
 # ---------------------------------------------------------------------------
 
-_organism_list: list[dict] | None = None
-_organism_by_common: dict[str, dict] | None = None
-_organism_by_scientific: dict[str, dict] | None = None
+# Every name or alias Ensembl knows (lowercase, spaces for underscores) → the
+# Ensembl species names that carry it. Fetched once per process.
+_ensembl_species_by_alias: dict[str, list[dict]] | None = None
 
 
-def _load_all_organisms() -> list[dict]:
-    """Load all organism records from the DB."""
-    global _organism_list, _organism_by_common, _organism_by_scientific
-    if _organism_list is not None:
-        return _organism_list
-    table = open_reference_table_or_none(ORGANISMS_TABLE)
-    if table is None:
-        return []
-    df = table.search().to_polars()
-    _organism_list = list(df.iter_rows(named=True))
-    _organism_by_common = {row["common_name"]: row for row in _organism_list}
-    _organism_by_scientific = {row["scientific_name"]: row for row in _organism_list}
-    return _organism_list
+def _alias_key(name: str) -> str:
+    return name.strip().lower().replace("_", " ")
 
 
-def _get_organism_record(organism: str) -> dict:
-    """Look up an organism by common_name or scientific_name. Raises ValueError if unknown."""
-    _load_all_organisms()
-    by_common = _organism_by_common or {}
-    by_scientific = _organism_by_scientific or {}
-    if organism in by_common:
-        return by_common[organism]
-    if organism in by_scientific:
-        return by_scientific[organism]
-    raise ValueError(
-        f"Unknown organism '{organism}'. Pass a common_name (e.g. 'human') "
-        f"or scientific_name (e.g. 'homo_sapiens')."
+@rate_limited("ensembl")
+def _fetch_ensembl_species() -> list[dict]:
+    """Every species Ensembl serves, with its names and aliases (one request)."""
+    resp = requests.get(
+        _ENSEMBL_SPECIES_URL, headers={"Content-Type": "application/json"}, timeout=60
     )
+    resp.raise_for_status()
+    return resp.json()["species"]
 
 
-def _try_get_organism_record(organism: str) -> dict | None:
+def _ensembl_species_index() -> dict[str, list[dict]] | None:
+    global _ensembl_species_by_alias
+    if _ensembl_species_by_alias is not None:
+        return _ensembl_species_by_alias
     try:
-        return _get_organism_record(organism)
-    except ValueError:
+        species = _fetch_ensembl_species()
+    except requests.RequestException as exc:
+        logger.warning("Could not fetch the Ensembl species list: %s", exc)
+        return None  # not cached: the next call tries again
+    index: dict[str, list[dict]] = {}
+    for sp in species:
+        names = [sp["name"], sp.get("common_name"), sp.get("display_name"), *sp["aliases"]]
+        for key in {_alias_key(n) for n in names if n}:
+            index.setdefault(key, []).append(sp)
+    _ensembl_species_by_alias = index
+    return index
+
+
+def _ensembl_species_name(organism: str) -> str | None:
+    """The Ensembl species name for a common name, alias or scientific name.
+
+    Several Ensembl genomes can share a name ("dog" covers the reference and
+    four breeds); the reference genome wins. None when Ensembl does not know
+    the name, the match stays ambiguous, or Ensembl cannot be reached.
+    """
+    index = _ensembl_species_index()
+    if index is None:
         return None
+    matches = index.get(_alias_key(organism), [])
+    if len(matches) > 1:
+        matches = [
+            sp for sp in matches if not sp.get("strain") or sp["strain"].startswith("reference")
+        ]
+    if len(matches) != 1:
+        if matches:
+            logger.warning(
+                "Organism %r matches several Ensembl genomes: %s",
+                organism,
+                sorted(sp["name"] for sp in matches),
+            )
+        return None
+    return matches[0]["name"]
 
 
 def _scientific_name_for_organism(organism: str) -> str | None:
-    """The scientific name gget expects (``"danio_rerio"``), or None if unknown.
+    """The species name gget expects (``"danio_rerio"``), or None if unknown.
 
-    Common names need a row in the organisms table (human and mouse are built
-    in); a scientific name such as ``"danio_rerio"`` or ``"Danio rerio"`` is
-    used as given.
+    Human and mouse are built in. Any other name (``"zebrafish"``,
+    ``"Danio rerio"``) is looked up in Ensembl's species list. If Ensembl does
+    not know it or cannot be reached, a scientific name is used as given.
     """
-    record = _try_get_organism_record(organism)
-    if record is not None:
-        return record["scientific_name"]
     name = organism.strip().lower().replace(" ", "_")
     if name in _FALLBACK_SPECIES_BY_ORGANISM:
         return _FALLBACK_SPECIES_BY_ORGANISM[name]
+    species = _ensembl_species_name(organism)
+    if species is not None:
+        return species
     return name if _BINOMIAL_RE.match(name) else None
 
 
@@ -141,34 +172,17 @@ def _synonyms_contain(value, key: str) -> bool:
 
 
 def detect_organism_from_ensembl_ids(ids: list[str]) -> dict[str, str]:
-    """Infer organism for each Ensembl ID from its prefix.
+    """Infer organism for each Ensembl gene ID from its prefix.
 
-    Returns a mapping from Ensembl ID -> organism common_name.
-    Unknown prefixes map to ``"unknown"``.
+    Returns a mapping from Ensembl ID -> ``"human"`` (``ENSG``) or ``"mouse"``
+    (``ENSMUSG``). Every other prefix, and anything that is not an Ensembl gene
+    ID, maps to ``"unknown"``.
     """
-    orgs = _load_all_organisms()
-    # Build prefix -> common_name map, sorted longest-first (skip organisms without prefix)
-    prefix_map: list[tuple[str, str]] = sorted(
-        [
-            (rec["ensembl_prefix"], rec["common_name"])
-            for rec in orgs
-            if rec["ensembl_prefix"] is not None
-        ],
-        key=lambda x: len(x[0]),
-        reverse=True,
-    )
-
     result: dict[str, str] = {}
     for eid in ids:
-        base_id = eid.split(".")[0]
-        matched = False
-        for prefix, common_name in prefix_map:
-            if base_id.startswith(prefix):
-                result[eid] = common_name
-                matched = True
-                break
-        if not matched:
-            result[eid] = "unknown"
+        match = _ENSEMBL_GENE_PREFIX_RE.match(eid)
+        prefix = match.group(1) if match else None
+        result[eid] = _ORGANISM_BY_ENSEMBL_PREFIX.get(prefix, "unknown")
     return result
 
 

@@ -2,14 +2,16 @@ import sys
 from types import SimpleNamespace
 
 import pandas as pd
+import requests
+
+from polycomb import genes
 
 # The gget path, which serves organisms without Ensembl tables.
 from polycomb.genes import _gget_resolve_genes as resolve_genes
-from polycomb.metadata_table import configure_reference_db
+from polycomb.genes import _scientific_name_for_organism, detect_organism_from_ensembl_ids
 
 
 def test_resolve_genes_uses_gget_search_exact_symbol_fallback(tmp_path, monkeypatch) -> None:
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
 
     def fake_search(*args, **kwargs):
         assert args == ("TP53",)
@@ -51,7 +53,6 @@ def test_resolve_genes_uses_gget_search_exact_symbol_fallback(tmp_path, monkeypa
 
 
 def test_resolve_genes_uses_gget_search_exact_synonym_fallback(tmp_path, monkeypatch) -> None:
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
 
     def fake_search(*args, **kwargs):
         assert args == ("IL-6",)
@@ -79,7 +80,6 @@ def test_resolve_genes_uses_gget_search_exact_synonym_fallback(tmp_path, monkeyp
 
 
 def test_resolve_genes_uses_gget_info_ensembl_id_fallback(tmp_path, monkeypatch) -> None:
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
 
     def fake_info(*args, **kwargs):
         assert args == ("ENSG00000141510.18",)
@@ -112,9 +112,8 @@ def test_resolve_genes_uses_gget_info_ensembl_id_fallback(tmp_path, monkeypatch)
     assert result.source == "gget_info"
 
 
-def test_scientific_names_go_to_gget_as_given(tmp_path, monkeypatch) -> None:
-    """Organisms outside the organisms table still reach gget by scientific name."""
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
+def test_organism_names_reach_gget_as_ensembl_species_names(monkeypatch) -> None:
+    """Common names and scientific names both reach gget as Ensembl species names."""
     species = []
 
     def fake_search(*args, **kwargs):
@@ -125,7 +124,35 @@ def test_scientific_names_go_to_gget_as_given(tmp_path, monkeypatch) -> None:
 
     resolve_genes(["sox2"], organism="Danio rerio", input_type="symbol")
     resolve_genes(["sox2"], organism="danio_rerio", input_type="symbol")
-    report = resolve_genes(["sox2"], organism="zebrafish", input_type="symbol")
+    resolve_genes(["sox2"], organism="zebrafish", input_type="symbol")
+    report = resolve_genes(["sox2"], organism="martian", input_type="symbol")
 
-    assert species == ["danio_rerio", "danio_rerio"]
+    assert species == ["danio_rerio", "danio_rerio", "danio_rerio"]
     assert report.results[0].source == "none"
+    assert report.resolved == 0
+
+
+def test_shared_organism_name_picks_the_reference_genome() -> None:
+    assert _scientific_name_for_organism("dog") == "canis_lupus_familiaris"
+
+
+def test_scientific_name_is_used_as_given_when_ensembl_is_unreachable(monkeypatch) -> None:
+    def unreachable():
+        raise requests.ConnectionError("offline")
+
+    monkeypatch.setattr(genes, "_fetch_ensembl_species", unreachable)
+
+    assert _scientific_name_for_organism("Danio rerio") == "danio_rerio"
+    assert _scientific_name_for_organism("zebrafish") is None
+    assert _scientific_name_for_organism("human") == "homo_sapiens"
+
+
+def test_detect_organism_from_ensembl_ids() -> None:
+    ids = ["ENSG00000141510.17", "ENSMUSG00000059552", "ENSGALG00000004032", "TP53"]
+
+    assert detect_organism_from_ensembl_ids(ids) == {
+        "ENSG00000141510.17": "human",
+        "ENSMUSG00000059552": "mouse",
+        "ENSGALG00000004032": "unknown",  # chicken, not human
+        "TP53": "unknown",
+    }

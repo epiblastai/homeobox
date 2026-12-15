@@ -20,7 +20,7 @@ ResolutionMode = Literal["single", "none"]
 
 
 class CrossReferenceDbRegistry(StrEnum):
-    """Identifier authority names represented in the reference DB."""
+    """Identifier authorities a schema cross-reference field can name."""
 
     ENSEMBL = "ENSEMBL"
     ENSEMBL_BIOMART = "Ensembl BioMart"

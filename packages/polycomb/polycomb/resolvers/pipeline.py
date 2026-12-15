@@ -2,9 +2,9 @@
 
 A ``ResolverPipeline`` composes the superset of stages every ``resolve_*``
 function performs (preprocess → deduplicate → local lookup →
-disambiguate/build → enrich → fallback → cache write → re-expand → report).
-Stages are optional; the pipeline supplies no-op defaults, so a cache-only
-resolver omits ``fallbacks``/``cache_sink`` rather than branching internally.
+disambiguate/build → enrich → fallback → re-expand → report).
+Stages are optional; the pipeline supplies no-op defaults, so a local-only
+resolver omits ``fallbacks`` rather than branching internally.
 
 See ``specs/resolver-framework.md`` for the design. Every built-in backend is
 built from these pipelines; a plugin backend may use them or not (see
@@ -39,7 +39,7 @@ class LookupHit:
 
     key: str  # normalized lookup key
     candidates: list[dict]  # raw rows or API payloads
-    source: str  # e.g. "lancedb", "reference_db_synonym"
+    source: str  # e.g. "gget_search", "cellosaurus_tables:synonym"
     original: str = ""  # caller's first-seen string; backfilled by the pipeline
 
 
@@ -73,8 +73,6 @@ class PipelineState[R: Resolution]:
     local_hits: dict[str, LookupHit | None] = field(default_factory=dict)
     # normalized_key → fully built resolution
     results: dict[str, R] = field(default_factory=dict)
-    # keys resolved from a local hit (used to skip fallback + cache write-back)
-    from_local: set[str] = field(default_factory=set)
 
 
 # ---------------------------------------------------------------------------
@@ -118,11 +116,6 @@ class Fallback[R: Resolution](Protocol):
     def try_resolve(self, key: str, original: str, ctx: ResolverContext) -> R | None: ...
 
 
-class CacheSink[R: Resolution](Protocol):
-    def to_record(self, result: R, ctx: ResolverContext) -> dict | None: ...
-    def write(self, records: list[dict]) -> None: ...
-
-
 # ---------------------------------------------------------------------------
 # Pipeline
 # ---------------------------------------------------------------------------
@@ -139,7 +132,6 @@ class ResolverPipeline[R: Resolution]:
     disambiguator: Disambiguator | None = None
     enricher: Enricher[R] | None = None
     fallbacks: list[Fallback[R]] = field(default_factory=list)
-    cache_sink: CacheSink[R] | None = None
 
     def resolve(
         self, values: list[str], *, tool: str | None = None, **ctx_kwargs
@@ -156,7 +148,6 @@ class ResolverPipeline[R: Resolution]:
         self._run_disambiguate_and_build(state)
         self._run_enrich(state)
         self._run_fallbacks(state)
-        self._run_cache_write(state)
         return self._reexpand_and_report(state)
 
     # -- stages -------------------------------------------------------------
@@ -211,7 +202,6 @@ class ResolverPipeline[R: Resolution]:
             state.results[key] = self.result_builder.build(
                 key, state.key_map[key], picked, state.context
             )
-            state.from_local.add(key)
 
     def _run_enrich(self, state: PipelineState[R]) -> None:
         if self.enricher is None:
@@ -230,19 +220,6 @@ class ResolverPipeline[R: Resolution]:
                 if res is not None:
                     state.results[key] = res
                     break
-
-    def _run_cache_write(self, state: PipelineState[R]) -> None:
-        if self.cache_sink is None:
-            return
-        records: list[dict] = []
-        for key, result in state.results.items():
-            if key in state.from_local:
-                continue  # came from cache; do not rewrite
-            record = self.cache_sink.to_record(result, state.context)
-            if record is not None:
-                records.append(record)
-        if records:
-            self.cache_sink.write(records)
 
     def _reexpand_and_report(self, state: PipelineState[R]) -> ResolutionReport:
         results: list[R] = []
