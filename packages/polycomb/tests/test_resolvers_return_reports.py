@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pandas as pd
 
 from polycomb import guide_rna, ontologies
-from polycomb.metadata_table import configure_reference_db, initialize_reference_db
 from polycomb.registry import RESOLVER_TOOLS
 from polycomb.types import GuideRnaResolution, ResolutionReport
 
@@ -62,29 +61,12 @@ def _mock_empty_ols(monkeypatch) -> None:
     monkeypatch.setattr(ontologies, "get_ols_release", lambda *args, **kwargs: None)
 
 
-def test_registered_resolvers_return_reports_without_reference_db(
-    tmp_path, monkeypatch, ensembl_db, pubchem_db, cellosaurus_db
+def test_registered_resolvers_return_reports(
+    monkeypatch, ensembl_db, pubchem_db, cellosaurus_db
 ) -> None:
     _mock_guide_fallback(monkeypatch)
     _mock_empty_gget(monkeypatch)
     _mock_empty_ols(monkeypatch)
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
-
-    for name, tool in RESOLVER_TOOLS.items():
-        report = tool.fn(**{tool.values_param: SAMPLES[name]}, **KWARGS.get(name, {}))
-        assert isinstance(report, ResolutionReport)
-        assert report.total == 1
-
-
-def test_registered_resolvers_return_reports_with_empty_reference_db(
-    tmp_path, monkeypatch, ensembl_db, pubchem_db, cellosaurus_db
-) -> None:
-    _mock_guide_fallback(monkeypatch)
-    _mock_empty_gget(monkeypatch)
-    _mock_empty_ols(monkeypatch)
-    db_path = str(tmp_path / "reference_db")
-    initialize_reference_db(db_path)
-    configure_reference_db(db_path)
 
     for name, tool in RESOLVER_TOOLS.items():
         report = tool.fn(**{tool.values_param: SAMPLES[name]}, **KWARGS.get(name, {}))

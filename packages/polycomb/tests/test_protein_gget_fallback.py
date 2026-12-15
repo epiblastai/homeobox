@@ -3,14 +3,11 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-from polycomb.metadata_table import configure_reference_db
-
 # The gget path, which serves organisms without Ensembl tables.
 from polycomb.proteins import _gget_resolve_proteins as resolve_proteins
 
 
 def test_resolve_proteins_uses_gget_info_ensembl_id_fallback(tmp_path, monkeypatch) -> None:
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
 
     def fake_info(*args, **kwargs):
         assert args == ("ENSG00000141510",)
@@ -48,7 +45,6 @@ def test_resolve_proteins_uses_gget_info_ensembl_id_fallback(tmp_path, monkeypat
 
 
 def test_resolve_proteins_uses_gget_search_then_info_symbol_fallback(tmp_path, monkeypatch) -> None:
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
 
     def fake_search(*args, **kwargs):
         assert args == ("TP53",)
@@ -103,7 +99,6 @@ def test_resolve_proteins_uses_gget_search_then_info_symbol_fallback(tmp_path, m
 def test_resolve_proteins_uses_gget_search_synonym_then_info_fallback(
     tmp_path, monkeypatch
 ) -> None:
-    configure_reference_db(str(tmp_path / "missing_reference_db"))
 
     def fake_search(*args, **kwargs):
         assert args == ("p53",)

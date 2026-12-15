@@ -1,6 +1,6 @@
 # Resolvers
 
-Harmonization repeatedly needs to turn messy, free-text values into canonical identifiers: a gene symbol like `brca2` into an Ensembl ID, a cell-type string into a Cell Ontology term, a compound name into a PubChem CID, a guide sequence into genomic coordinates. The **resolver pipeline** is the shared machinery that does this. Every resolver follows the same staged flow — normalize, look up locally, disambiguate, enrich, fall back to external APIs, cache — so all entity types behave consistently and cache to the same LanceDB reference database.
+Harmonization repeatedly needs to turn messy, free-text values into canonical identifiers: a gene symbol like `brca2` into an Ensembl ID, a cell-type string into a Cell Ontology term, a compound name into a PubChem CID, a guide sequence into genomic coordinates. The **resolver pipeline** is the shared machinery that does this. Every resolver follows the same staged flow — normalize, look up locally, disambiguate, enrich, fall back to external APIs — so all entity types behave consistently.
 
 Resolvers never mutate your tables. They return a `ResolutionReport`; the [curation](curation.md) layer is what applies the resulting changes under audit.
 
@@ -29,33 +29,25 @@ The entry point is a zero-argument function returning a list of `Backend`s. A `B
 1. **Preprocess** — normalize each input value (case, whitespace, simple cleanup) into a lookup key.
 2. **Deduplicate** — collapse duplicate keys, keeping a map back to the caller's original strings and order.
 3. **Prescan fallbacks** — short-circuit values that should never hit the database (e.g. perturbation controls, hardcoded conventions).
-4. **Local lookup** — a single batched query against the LanceDB reference tables (the cache).
+4. **Local lookup** — a single batched query against local reference tables (e.g. the Ensembl, PubChem or Cellosaurus tables).
 5. **Disambiguate & build** — pick the best candidate among matches and build a typed resolution object; canonical aliases win over non-canonical.
 6. **Enrich** — a batch second pass that fills secondary fields (e.g. attaching a symbol or protein metadata to an ID).
-7. **Fallbacks** — for cache misses only, cascade to external APIs in order.
-8. **Cache write** — persist freshly resolved values back into LanceDB so the next run is a local hit.
-9. **Re-expand & report** — map unique results back to the caller's input order and aggregate statistics into a `ResolutionReport`.
+7. **Fallbacks** — for local misses only, cascade to external APIs in order.
+8. **Re-expand & report** — map unique results back to the caller's input order and aggregate statistics into a `ResolutionReport`.
 
-The stages are defined as small protocols — `Preprocessor`, `LocalLookup`, `Disambiguator`, `ResultBuilder`, `Enricher`, `Fallback`, `CacheSink` — so a new entity type is assembled from these parts rather than written from scratch. The framework lives in `polycomb.resolvers`.
+The stages are defined as small protocols — `Preprocessor`, `LocalLookup`, `Disambiguator`, `ResultBuilder`, `Enricher`, `Fallback` — so a new entity type is assembled from these parts rather than written from scratch. The framework lives in `polycomb.resolvers`.
 
 A resolution carries the chosen identifier, a `confidence` (1.0 for an exact local hit, lower for fuzzy or API matches, 0.0 for unresolved), a `source` recording provenance (`lancedb`, `pubchem`, `cellosaurus_tables:synonym`, …), and `alternatives` — viable candidates not chosen. A result is **ambiguous** when `alternatives` is non-empty. Unresolved inputs are returned as stubs (`resolved_value=None`, `confidence=0.0`, `source="none"`) rather than dropped, so every input maps to an output.
 
-## The reference database (LanceDB cache)
+## Local reference tables
 
-Resolution is backed by a LanceDB **reference database** — a set of tables that double as the lookup source and the cache. Local lookup is a single batched query against these tables (chunked into ~500-key `IN` queries), which is why bulk resolution is fast and mostly offline. The tables include:
+Genes, proteins and molecules resolve against their own prebuilt tables, published to Hugging Face (see the table below). Cell lines resolve against the Cellosaurus tables instead (`cellosaurus_cell_lines` / `cellosaurus_synonyms`, built monthly and published to the Hugging Face dataset `epiblastai/polycomb-cellosaurus`; see `polycomb.cellosaurus_tables`). Ontology terms have no local table: they resolve through OLS.
 
-| Table | Holds |
-|-------|-------|
-| `organisms` | Organism metadata (common/scientific name, Ensembl prefix) |
-| `guide_rnas` | Guide-RNA resolution cache |
-
-Cell lines resolve against the Cellosaurus tables instead (`cellosaurus_cell_lines` / `cellosaurus_synonyms`, built monthly and published to the Hugging Face dataset `epiblastai/polycomb-cellosaurus`; see `polycomb.cellosaurus_tables`). Ontology terms have no local table: they resolve through OLS.
-
-The `guide_rnas` table is a true **read-write cache**, including a negative cache: guide resolution runs an expensive BLAT alignment, so both successful coordinates **and** misses (`resolved_value=None`) are written back, so a sequence is never aligned twice. After any resolution with external fallbacks, newly resolved values are written back to the reference DB via the pipeline's cache-write stage; a `CacheSink` returning `None` for a record skips persisting it.
+For organisms other than human and mouse, the gget lanes need Ensembl's species name (`danio_rerio`). A scientific name is used as given; a common name such as `zebrafish` is looked up in Ensembl's species list (`/info/species`, fetched once per process), and where several genomes share a name the reference genome wins.
 
 ## Fallback APIs
 
-When a value misses the local cache, the built-in backends cascade to external services in a defined order, then cache the result. Calls are wrapped by `polycomb._rate_limit` (a per-endpoint token bucket with exponential-backoff retry on HTTP 429/503):
+When a value misses the local tables, the built-in backends cascade to external services in a defined order. Calls are wrapped by `polycomb._rate_limit` (a per-endpoint token bucket with exponential-backoff retry on HTTP 429/503):
 
 | Entity | Local source | Fallback order |
 |--------|-------------|----------------|
@@ -68,11 +60,13 @@ When a value misses the local cache, the built-in backends cascade to external s
 | Molecules (name) | PubChem tables (`pubchem_synonyms`, on Hugging Face) | PubChem → ChEMBL |
 | Molecules (smiles) | PubChem tables (`pubchem_compounds` by InChIKey, needs RDKit) | RDKit canonicalize → PubChem |
 | Molecules (cid) | PubChem tables (`pubchem_compounds`) | PubChem |
-| Guide RNAs | `guide_rnas` cache | UCSC BLAT → Ensembl overlap annotation |
+| Guide RNAs | *(none)* | UCSC BLAT → Ensembl overlap annotation (slow, see below) |
 | Cell lines | Cellosaurus tables (`cellosaurus_synonyms`, on Hugging Face): exact, then ignoring punctuation and spaces | *(none — local only)* |
 | Ontology terms | *(none)* | OLS: CURIE lookup, else exact label/synonym search within the ontology |
 
 Default rate limits are set per endpoint (e.g. PubChem 5/s, Ensembl 15/s, UniProt 10/s, mygene 10/s, OLS 10/s, NCBI 3/s, UCSC BLAT 1/s). External libraries used include `pubchempy`, `gget` (BLAT), `mygene`, and REST calls to Ensembl, ChEMBL, and OLS.
+
+**Guide RNAs: use the bowtie plugin for real libraries.** The built-in guide backend aligns every distinct sequence with UCSC BLAT, one request at a time. UCSC rate limits programmatic BLAT severely, and nothing is cached between runs, so a genome-scale library is impractical. The [metadata-servers](https://github.com/epiblastai/metadata-servers) repository provides a bowtie mapping server on Modal and a `polycomb.backends` plugin that replaces the built-in. It maps a whole library in one request, supports older design assemblies (hg19, mm10) and lifts the results to the latest build. Install it into the environment that runs polycomb, then check `polycomb backends`.
 
 ## Resolver entrypoints
 
@@ -83,7 +77,7 @@ Each function takes a `list[str]` of values and returns a `ResolutionReport`. Al
 | `resolve_genes(values, organism="human", input_type="auto")` | Ensembl gene ID (+ symbol, NCBI ID) | `input_type` routes symbol vs. Ensembl-ID lanes; `auto` detects per value. |
 | `resolve_proteins(values, organism="human", input_type="auto")` | UniProt ID (+ name, gene, sequence) | `input_type` routes name vs. UniProt-accession lanes; `auto` detects per value. Outside human and mouse, accessions come back unresolved (gget cannot look them up). |
 | `resolve_molecules(values, input_type="name")` | PubChem CID (+ SMILES, InChIKey, …) | `input_type` is `name`, `smiles`, or `cid`. |
-| `resolve_guide_sequences(sequences, organism="human")` | Genomic coordinates + intended gene | BLAT + Ensembl overlap, cached in `guide_rnas`. |
+| `resolve_guide_sequences(sequences, organism="human")` | Genomic coordinates + intended gene | UCSC BLAT + Ensembl overlap; severely rate limited. Replace with the bowtie plugin from metadata-servers for anything beyond a handful of guides. |
 | `resolve_ontology_terms(values, ontology)` | Term of `ontology` (label + CURIE) | `ontology` is any OLS ontology, by OLS id or CURIE prefix in any case: `CL`, `UBERON`, `MONDO`, `NCBITaxon`, `EFO`, `HsapDv`, `HANCESTRO`, `PATO`, …. A CURIE or exact label scores 1.0, an exact synonym 0.9; terms the ontology only imports are skipped. Every result records the ontology release OLS served (`ontology_release`, `ontology_release_iri`), fetched once per call. |
 | `resolve_cell_lines(values)` | Cellosaurus ID (+ species, disease, …) | Option `snapshot` pins a build, e.g. `cellosaurus-57.0`. Flags problematic lines in `problematic`. |
 

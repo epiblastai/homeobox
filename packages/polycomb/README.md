@@ -24,8 +24,10 @@ is written back. Pin a build with the `snapshot` option, e.g.
 
 Set `POLYCOMB_ENSEMBL_DB` to read the tables from elsewhere, such as a local
 download of the dataset. Setting `HF_TOKEN` avoids Hugging Face's stricter
-rate limit for anonymous reads. Other organisms still use the reference cache
-below, then gget.
+rate limit for anonymous reads. Other organisms go to Ensembl through gget,
+which needs the organism's Ensembl species name (`danio_rerio`). A common name
+such as `zebrafish` is looked up in Ensembl's species list, fetched once per
+run.
 
 ## PubChem tables (molecules)
 
@@ -39,79 +41,16 @@ live PubChem. Values the tables miss fall back to live PubChem, then ChEMBL for 
 `snapshot` option, e.g. `resolve_molecules(["aspirin"], snapshot="pubchem-2026-12-14")`,
 and set `POLYCOMB_PUBCHEM_DB` to read the tables from elsewhere.
 
-## Reference cache setup and maintenance
+## Guide RNA resolution backend
 
-Polycomb resolvers use a shared LanceDB reference cache for guide RNAs and
-organisms (genes, proteins, molecules and cell lines use their own tables;
-ontology terms resolve through OLS). The cache is optional: resolvers are expected to return structured
-reports when the cache is missing or empty, and several resolvers can fall back
-to online services such as Ensembl/gget, OLS, PubChem, ChEMBL, and BLAT where
-appropriate. A populated cache is still recommended for speed, reproducibility,
-and offline runs.
-
-By default, Polycomb looks for:
-
-```text
-~/.cache/polycomb/reference_db
-```
-
-A prefilled cache is available for download from Hugging Face at
-[epiblastai/polycomb-lancedb](https://huggingface.co/datasets/epiblastai/polycomb-lancedb).
-It ships with a few ontologies and Ensembl, plus guide RNAs
-pre-resolved using bowtie2. Download it and point `setup` at the resulting path
-to use it as your reference cache.
-
-You can initialize an empty cache with the correct table schemas:
-
-```bash
-polycomb setup
-```
-
-To initialize a cache at a specific path:
-
-```bash
-polycomb setup --db-path /path/to/reference_db
-```
-
-Every `setup` run writes `~/.polycomb/config.json`, making the given `--db-path`
-(or the default path) the reference DB used by future resolver calls.
-
-For object-store-backed LanceDB caches, pass storage options as JSON or from a
-file:
-
-```bash
-polycomb setup --db-path s3://bucket/polycomb/reference_db --storage-options-json '{"region": "us-east-1"}'
-
-polycomb setup --db-path s3://bucket/polycomb/reference_db --storage-options-file storage-options.json
-```
-
-Use `--force-tables` only when you deliberately want to recreate existing
-reference tables as empty tables:
-
-```bash
-polycomb setup --db-path /path/to/reference_db --force-tables
-```
-
-After populating or updating reference tables, create/update indexes and compact
-the cache:
-
-```bash
-polycomb optimize-cache
-```
-
-Useful maintenance variants:
-
-```bash
-polycomb optimize-cache --db-path /path/to/reference_db
-polycomb optimize-cache --dry-run
-polycomb optimize-cache --tables guide_rnas
-polycomb optimize-cache --skip-indexes
-polycomb optimize-cache --skip-optimize
-```
-
-`optimize-cache` skips missing tables, missing columns, and empty tables. It
-creates full-text indexes for text-heavy lookup columns, scalar indexes for
-exact-match columns, and runs LanceDB table optimization unless disabled.
+The built-in `resolve_guide_sequences` backend aligns every distinct guide with
+UCSC BLAT, one request at a time. UCSC rate limits programmatic BLAT severely,
+and results are not cached, so it is only practical for a handful of guides. For
+real libraries, install the bowtie plugin from
+[epiblastai/metadata-servers](https://github.com/epiblastai/metadata-servers):
+it maps a whole library in one request on Modal and replaces the built-in
+backend through the `polycomb.backends` entry point. Run `polycomb backends` to
+see which backend is active.
 
 ## Workflow overview
 

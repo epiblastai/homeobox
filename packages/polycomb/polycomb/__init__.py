@@ -32,13 +32,6 @@ from polycomb.genes import (
     resolve_genes,
 )
 from polycomb.guide_rna import annotate_genomic_coordinates, resolve_guide_sequences
-from polycomb.metadata_table import (
-    configure_reference_db,
-    get_reference_db,
-    initialize_reference_db,
-    reference_table_exists,
-    write_reference_db_config,
-)
 from polycomb.molecules import (
     canonicalize_smiles,
     clean_compound_name,
@@ -132,12 +125,7 @@ __all__ = [
     "ProteinResolution",
     "OntologyResolution",
     "ResolutionReport",
-    # Reference DB
-    "configure_reference_db",
-    "get_reference_db",
-    "initialize_reference_db",
-    "write_reference_db_config",
-    "reference_table_exists",
+    # Registries
     "CrossReferenceDbRegistry",
     "parse_crossref",
     "parse_ontology",

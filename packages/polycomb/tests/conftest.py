@@ -1,6 +1,6 @@
 import pytest
 
-from polycomb import cellosaurus_tables, ensembl_tables, pubchem_tables
+from polycomb import cellosaurus_tables, ensembl_tables, genes, pubchem_tables
 from polycomb.resolvers import backends
 from tests.build_apps.ensembl_fixtures import DATABASE, ENTRIES, write_dump
 
@@ -10,6 +10,40 @@ def _builtin_backends_only(monkeypatch):
     """Test polycomb's own backends even when a backend plugin is installed."""
     monkeypatch.setattr(backends, "_overrides", {})
     monkeypatch.setattr(backends, "_plugins_loaded", True)
+
+
+# A slice of Ensembl's /info/species: zebrafish, plus dog, whose reference
+# genome shares its name with a breed.
+ENSEMBL_SPECIES = [
+    {
+        "name": "danio_rerio",
+        "common_name": "zebrafish",
+        "display_name": "Zebrafish",
+        "strain": None,
+        "aliases": ["zebrafish", "danio rerio", "d_rerio"],
+    },
+    {
+        "name": "canis_lupus_familiaris",
+        "common_name": "dog",
+        "display_name": "Dog",
+        "strain": "reference",
+        "aliases": ["dog", "canis familiaris"],
+    },
+    {
+        "name": "canis_lupus_familiarisboxer",
+        "common_name": "dog",
+        "display_name": "Dog - Boxer",
+        "strain": "boxer",
+        "aliases": [],
+    },
+]
+
+
+@pytest.fixture(autouse=True)
+def _no_remote_ensembl_species(monkeypatch):
+    """Serve organism-name lookups from ``ENSEMBL_SPECIES``, not Ensembl REST."""
+    monkeypatch.setattr(genes, "_fetch_ensembl_species", lambda: ENSEMBL_SPECIES)
+    monkeypatch.setattr(genes, "_ensembl_species_by_alias", None)
 
 
 @pytest.fixture(autouse=True)
