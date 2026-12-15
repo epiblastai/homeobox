@@ -4,14 +4,12 @@ import pytest
 
 import polycomb
 from polycomb import (
-    OntologyEntity,
     resolve_genes,
     resolve_guide_sequences,
     resolve_molecules,
     resolve_ontology_terms,
     resolve_proteins,
 )
-from polycomb.ontologies import ENTITY_TO_TOOL
 from polycomb.registry import RESOLVER_TOOLS
 from polycomb.resolvers import backends
 from polycomb.resolvers.backends import (
@@ -134,6 +132,9 @@ def test_broken_plugin_fails_loudly(isolated_plugins) -> None:
 
 REGISTERED = sorted(RESOLVER_TOOLS)
 
+# Arguments a tool needs beyond its values.
+KWARGS = {"resolve_ontology_terms": {"ontology": "CL"}}
+
 
 class _Recorder:
     """A backend ``resolve`` that records its arguments and echoes the inputs."""
@@ -154,9 +155,7 @@ class _Recorder:
 
 
 def test_every_tool_has_a_builtin_backend() -> None:
-    tools = set(RESOLVER_TOOLS) | set(ENTITY_TO_TOOL.values())
-    assert tools <= set(backends._builtins)
-    assert set(ENTITY_TO_TOOL) == set(OntologyEntity)
+    assert set(RESOLVER_TOOLS) <= set(backends._builtins)
 
 
 @pytest.mark.parametrize("tool", REGISTERED)
@@ -164,8 +163,8 @@ def test_override_reaches_every_migrated_tool(isolated_plugins, tool) -> None:
     recorder = _Recorder()
     with use_backend(Backend(tool=tool, resolve=recorder, source="fake")):
         spec = RESOLVER_TOOLS[tool]
-        via_registry = spec.fn(**{spec.values_param: ["x"]})
-        direct = getattr(polycomb, tool)(["y"])
+        via_registry = spec.fn(**{spec.values_param: ["x"]}, **KWARGS.get(tool, {}))
+        direct = getattr(polycomb, tool)(["y"], **KWARGS.get(tool, {}))
     assert [r.source for r in via_registry.results + direct.results] == ["fake", "fake"]
     assert [values for values, _ in recorder.calls] == [["x"], ["y"]]
 
@@ -216,28 +215,16 @@ def test_plugin_can_delegate_to_builtin(isolated_plugins) -> None:
     assert seen == [[]] and report.total == 0
 
 
-@pytest.mark.parametrize("entity", list(OntologyEntity))
-def test_resolve_ontology_terms_reaches_the_entity_tool(isolated_plugins, entity) -> None:
-    tool = ENTITY_TO_TOOL[entity]
+def test_resolve_ontology_terms_passes_the_ols_id(isolated_plugins) -> None:
     recorder = _Recorder()
-    with use_backend(Backend(tool=tool, resolve=recorder, source="fake")):
-        generic = resolve_ontology_terms(["x"], entity, organism="human")
-        wrapper = getattr(polycomb, tool)(["y"])
-    assert [r.source for r in generic.results + wrapper.results] == ["fake", "fake"]
-    # organism only reaches the backend for development stages
-    expected = {"organism": "human"} if entity == OntologyEntity.DEVELOPMENT_STAGE else {}
-    assert recorder.calls[0] == (["x"], expected)
+    with use_backend(Backend(tool="resolve_ontology_terms", resolve=recorder, source="fake")):
+        resolve_ontology_terms(["x"], "NCBITAXON")
+    assert recorder.calls == [(["x"], {"ontology": "ncbitaxon"})]
 
 
-def test_development_stage_wrapper_passes_organism(isolated_plugins) -> None:
+def test_resolve_ontology_terms_rejects_unknown_ontologies(isolated_plugins) -> None:
     recorder = _Recorder()
-    tool = "resolve_development_stages"
-    with use_backend(Backend(tool=tool, resolve=recorder, source="fake")):
-        polycomb.resolve_development_stages(["adult"], organism="mouse")
-    assert recorder.calls == [(["adult"], {"organism": "mouse"})]
-
-
-def test_builtin_ontology_backend_labels_report_with_its_tool(isolated_plugins) -> None:
-    report = resolve_ontology_terms(["female"], OntologyEntity.SEX)
-    assert report.tool == "resolve_sexes"
-    assert report.results[0].resolved_value is not None
+    with use_backend(Backend(tool="resolve_ontology_terms", resolve=recorder, source="fake")):
+        with pytest.raises(ValueError, match="Unknown ontology"):
+            resolve_ontology_terms(["x"], "not_an_ontology")
+    assert recorder.calls == []

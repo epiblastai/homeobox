@@ -2,28 +2,13 @@ import pytest
 
 from polycomb.registry import (
     CROSSREF_BINDINGS,
-    ONTOLOGY_BINDINGS,
     RESOLVER_TOOLS,
     CrossReferenceDbRegistry,
-    OntologyRegistry,
     crossref_binding,
     ontology_binding,
     parse_crossref,
     parse_ontology,
 )
-
-
-def test_ontology_registry_values() -> None:
-    assert {ontology.value for ontology in OntologyRegistry} == {
-        "CL",
-        "UBERON",
-        "MONDO",
-        "NCBITaxon",
-        "EFO",
-        "HsapDv",
-        "MmusDv",
-        "HANCESTRO",
-    }
 
 
 def test_cross_reference_db_registry_values() -> None:
@@ -46,23 +31,21 @@ def test_cross_reference_db_registry_values() -> None:
 
 
 def test_every_registry_member_has_binding() -> None:
-    assert set(OntologyRegistry) == set(ONTOLOGY_BINDINGS)
     assert set(CrossReferenceDbRegistry) == set(CROSSREF_BINDINGS)
 
 
 def test_single_mode_bindings_use_registered_tools() -> None:
-    for binding in ONTOLOGY_BINDINGS.values():
-        if binding.mode == "single":
-            assert binding.tool in RESOLVER_TOOLS
     for binding in CROSSREF_BINDINGS.values():
         if binding.mode == "single":
             assert binding.tool in RESOLVER_TOOLS
 
 
-def test_ontology_binding_cell_type() -> None:
-    binding = ontology_binding(OntologyRegistry.CL)
-    assert binding.tool == "resolve_cell_types"
+def test_ontology_binding_searches_the_named_ontology() -> None:
+    binding = ontology_binding(parse_ontology("HSAPDV"))
+    assert binding.tool == "resolve_ontology_terms"
+    assert binding.tool in RESOLVER_TOOLS
     assert binding.resolution_field == "resolved_value"
+    assert binding.resolver_kwargs == {"ontology": "hsapdv"}
     assert binding.mode == "single"
 
 
@@ -77,8 +60,10 @@ def test_crossref_binding_doi_is_none() -> None:
     assert crossref_binding(CrossReferenceDbRegistry.DOI).mode == "none"
 
 
-def test_parse_ontology_round_trip() -> None:
-    assert parse_ontology("CL") is OntologyRegistry.CL
+def test_parse_ontology_accepts_any_ols_ontology_in_any_case() -> None:
+    assert parse_ontology("CL").ontology_id == "cl"
+    assert parse_ontology("NCBITAXON").prefix == "NCBITaxon"
+    assert parse_ontology("pato").label == "PATO"
 
 
 def test_parse_crossref_round_trip() -> None:

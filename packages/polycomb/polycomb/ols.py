@@ -1,18 +1,15 @@
 """EMBL-EBI Ontology Lookup Service (OLS4) helpers.
 
-Provides on-demand access to OLS4 as a complement to the local LanceDB
-ontology tables.  All functions are cached (30-day TTL via
-:mod:`polycomb.cache`) and rate-limited (10 req/s via the
-shared ``ols4`` token bucket).
+OLS4 is where ontology terms resolve (see :mod:`polycomb.ontologies`). Requests
+are rate-limited (10 req/s via the shared ``ols4`` token bucket) and not cached.
 
-Primary use cases:
-
-* **Fuzzy text search** — fallback when local exact/synonym match fails.
+* **Ontologies** — :func:`get_ols_ontology` names one of the ontologies OLS
+  serves, from the list committed in :mod:`polycomb.ols_ontologies`.
+* **Text search** — exact or fuzzy, optionally within one ontology.
 * **Term detail lookup** — fetch full metadata for any CURIE.
 * **Obsolete term replacement** — follow ``term_replaced_by`` pointers.
 * **Cross-ontology mappings** — OBO xrefs and annotation cross-references.
-* **Hierarchy traversal** — ancestors/descendants for ontologies not in the
-  local DB (or as validation of local hierarchy).
+* **Hierarchy traversal** — direct parents/children, all ancestors/descendants.
 """
 
 import urllib.parse
@@ -21,6 +18,7 @@ from dataclasses import dataclass, field
 import requests
 
 from polycomb._rate_limit import rate_limited
+from polycomb.ols_ontologies import OLS_ONTOLOGIES
 
 OLS4_BASE = "https://www.ebi.ac.uk/ols4/api"
 
@@ -30,9 +28,69 @@ _NON_OBO_IRI_BASES: dict[str, str] = {
 }
 
 
+# Fields requested from the search endpoint: without ``fieldList`` it omits
+# synonyms and whether the ontology defines the term (rather than importing it).
+_SEARCH_FIELDS = ",".join(
+    [
+        "iri",
+        "obo_id",
+        "short_form",
+        "label",
+        "description",
+        "exact_synonyms",
+        "ontology_name",
+        "ontology_prefix",
+        "is_defining_ontology",
+        "is_obsolete",
+        "term_replaced_by",
+        "obo_xref",
+    ]
+)
+
+
 # ---------------------------------------------------------------------------
-# Data class
+# Data classes
 # ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class OLSOntology:
+    """An ontology served by OLS4."""
+
+    ontology_id: str  # OLS id, lowercase, e.g. "ncbitaxon"
+    prefix: str | None  # CURIE prefix, e.g. "NCBITaxon"
+    title: str | None
+
+    @property
+    def label(self) -> str:
+        """The CURIE prefix if the ontology has one, else its OLS id."""
+        return self.prefix or self.ontology_id
+
+
+def get_ols_ontology(name: str) -> OLSOntology:
+    """Look up an OLS ontology by its OLS id or CURIE prefix, ignoring case.
+
+    ``"CL"``, ``"cl"``, ``"NCBITaxon"`` and ``"NCBITAXON"`` all work. An OLS id
+    wins over another ontology's prefix. Raises ``ValueError`` for a name OLS
+    does not serve (see :mod:`polycomb.ols_ontologies`).
+    """
+    key = name.strip().lower()
+    if key in OLS_ONTOLOGIES:
+        prefix, title = OLS_ONTOLOGIES[key]
+        return OLSOntology(ontology_id=key, prefix=prefix, title=title)
+    matches = [
+        OLSOntology(ontology_id=oid, prefix=prefix, title=title)
+        for oid, (prefix, title) in OLS_ONTOLOGIES.items()
+        if prefix is not None and prefix.lower() == key
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        ids = ", ".join(m.ontology_id for m in matches)
+        raise ValueError(f"Ontology prefix {name!r} is ambiguous in OLS: use one of {ids}")
+    raise ValueError(
+        f"Unknown ontology {name!r}: not an OLS ontology id or prefix (see polycomb.ols_ontologies)"
+    )
 
 
 @dataclass
@@ -49,6 +107,8 @@ class OLSTerm:
     is_obsolete: bool = False
     replaced_by: str | None = None  # CURIE of replacement term (if obsolete)
     xrefs: list[str] = field(default_factory=list)  # Cross-reference identifiers
+    # Search results only: False when the searched ontology imports the term.
+    is_defining_ontology: bool | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -72,8 +132,12 @@ def _curie_to_iri(curie: str) -> str:
 
 
 def _curie_to_ontology(curie: str) -> str:
-    """Extract the lowercase ontology id from a CURIE for OLS4 URL paths."""
-    return curie.split(":")[0].lower()
+    """The OLS ontology id for a CURIE's prefix, for OLS4 URL paths."""
+    prefix = curie.split(":")[0]
+    try:
+        return get_ols_ontology(prefix).ontology_id
+    except ValueError:
+        return prefix.lower()
 
 
 def _double_encode_iri(iri: str) -> str:
@@ -133,6 +197,7 @@ def _parse_term(doc: dict, *, from_search: bool = False) -> OLSTerm:
         is_obsolete=doc.get("is_obsolete", False),
         replaced_by=replaced_by,
         xrefs=xrefs,
+        is_defining_ontology=doc.get("is_defining_ontology"),
     )
 
 
@@ -177,8 +242,9 @@ def search_ols(
     query
         Free-text search string (e.g. ``"motor neuron"``).
     ontology
-        Ontology prefix to restrict the search (e.g. ``"CL"``, ``"UBERON"``).
-        Case-insensitive.  ``None`` searches across all ontologies.
+        OLS ontology id to restrict the search (e.g. ``"cl"``, ``"uberon"``).
+        Case-insensitive.  ``None`` searches across all ontologies. Results
+        include terms the ontology imports: see ``OLSTerm.is_defining_ontology``.
     exact
         If ``True``, only return exact label matches.
     rows
@@ -192,6 +258,7 @@ def search_ols(
     params: dict[str, str | int] = {
         "q": query,
         "rows": rows,
+        "fieldList": _SEARCH_FIELDS,
     }
     if ontology is not None:
         params["ontology"] = ontology.lower()
@@ -370,6 +437,16 @@ def get_ols_descendants(curie: str, max_depth: int | None = None) -> list[OLSTer
     return _fetch_relatives(curie, "descendants", max_depth)
 
 
+def get_ols_parents(curie: str) -> list[OLSTerm]:
+    """Fetch the direct (``is_a``) parents of an ontology term from OLS4."""
+    return _fetch_relatives(curie, "parents")
+
+
+def get_ols_children(curie: str) -> list[OLSTerm]:
+    """Fetch the direct (``is_a``) children of an ontology term from OLS4."""
+    return _fetch_relatives(curie, "children")
+
+
 # ---------------------------------------------------------------------------
 # Hierarchy helpers
 # ---------------------------------------------------------------------------
@@ -387,7 +464,7 @@ def _fetch_relatives(
     curie
         CURIE of the starting term.
     relation
-        ``"ancestors"`` or ``"descendants"``.
+        ``"parents"``, ``"children"``, ``"ancestors"`` or ``"descendants"``.
     max_depth
         Truncate results to this many terms.
     """

@@ -117,6 +117,38 @@ def _load_apply_resolution_pass_module():
     return mod
 
 
+def test_from_schema_plans_an_ols_pass_for_every_ontology_field():
+    mod = _load_apply_resolution_pass_module()
+    schema_table = {
+        "fields": [
+            {"name": "cell_type", "ontology_aligned": {"ontology_name": "CL"}},
+            {"name": "development_stage", "ontology_aligned": {"ontology_name": "HSAPDV"}},
+            {"name": "ethnicity", "ontology_aligned": {"ontology_name": "HANCESTRO"}},
+            {"name": "doi", "cross_reference": {"database_name": "DOI"}},
+            {"name": "note"},
+        ]
+    }
+    passes, skipped = mod.plan_schema_resolution_passes(schema_table)
+    assert [(p.column, p.binding.tool, p.resolver_kwargs, p.authority_label) for p in passes] == [
+        ("cell_type", "resolve_ontology_terms", {"ontology": "cl"}, "CL"),
+        ("development_stage", "resolve_ontology_terms", {"ontology": "hsapdv"}, "HsapDv"),
+        ("ethnicity", "resolve_ontology_terms", {"ontology": "hancestro"}, "HANCESTRO"),
+    ]
+    assert skipped == ["doi (DOI): no registered resolver"]
+
+
+def test_from_schema_forwards_organism_only_to_tools_that_take_it():
+    mod = _load_apply_resolution_pass_module()
+    merge = mod._merge_resolver_kwargs
+    assert merge(
+        {"ontology": "cl"}, tool="resolve_ontology_terms", organism="human", input_type="symbol"
+    ) == {"ontology": "cl"}
+    assert merge({}, tool="resolve_genes", organism="human", input_type="symbol") == {
+        "organism": "human",
+        "input_type": "symbol",
+    }
+
+
 def test_resolve_distinct_values_returns_tool_report():
     mod = _load_apply_resolution_pass_module()
 

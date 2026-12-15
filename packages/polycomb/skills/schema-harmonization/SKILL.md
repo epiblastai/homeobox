@@ -50,7 +50,7 @@ Every op requires `column` and `tool`. Also set provenance when you have it: `re
 2. **Dry run** — `applicator.apply(txn, dry_run=True)` (or `--dry-run` on the script) validates the ops and reports what *would* apply, mutating neither Lance nor the audit DB. Use it to check ops and provenance, especially for large or mixed transactions.
 3. **Apply** — open an applicator, apply with `allowed_columns` guardrails, check the result, close.
 
-Resolution-pass script (one resolver, one column; `--list-tools` for names like `resolve_genes`, `resolve_cell_types`). Each resolver runs its active backend, built-in or an installed plugin; `polycomb backends` shows which, with any extra options it accepts:
+Resolution-pass script (one resolver, one column; `--list-tools` for names like `resolve_genes`, `resolve_ontology_terms`). Each resolver runs its active backend, built-in or an installed plugin; `polycomb backends` shows which, with any extra options it accepts:
 
 <!---TODO: Add a script mode to this script so that resolution fails and we raise to the user the issue. Also possible, that strict mode could be a parameter of a field declaration.-->
 ```bash
@@ -66,9 +66,9 @@ python skills/schema-harmonization/scripts/apply_resolution_pass.py \
   --dry-run
 ```
 
-Pass `--input-type` (resolver-specific, e.g. `symbol`/`ensembl_id` for `resolve_genes`) when you already know what a column holds; it is more precise than the default `auto` and avoids mis-inference. Resolver kwargs like `--organism` and `--input-type` are forwarded to the tool.
+Pass `--input-type` (resolver-specific, e.g. `symbol`/`ensembl_id` for `resolve_genes`) when you already know what a column holds; it is more precise than the default `auto` and avoids mis-inference. Resolver kwargs like `--organism`, `--input-type` and `--ontology` (for `resolve_ontology_terms`: the OLS ontology, e.g. `CL`) are forwarded to the tool.
 
-**From-schema mode (`--from-schema`)** — run one single-column pass per resolvable `OntologyAlignedField` / `CrossReferenceField` on the target schema class, without choosing tools manually. The script parses the schema with `homeobox.parser`, looks up each field's authority in `polycomb.registry` (`OntologyRegistry` / `CrossReferenceDbRegistry` → resolver binding), prints the plan, then runs each pass in order (one audited transaction per field). Schema markers must use those registry enums — not free-form strings — so the authority string is unambiguous.
+**From-schema mode (`--from-schema`)** — run one single-column pass per resolvable `OntologyAlignedField` / `CrossReferenceField` on the target schema class, without choosing tools manually. The script parses the schema with `homeobox.parser`, looks up each field's authority in `polycomb.registry` (an ontology field → `resolve_ontology_terms` on the OLS ontology it names; a `CrossReferenceDbRegistry` value → its resolver binding), prints the plan, then runs each pass in order (one audited transaction per field). Schema fields the table has no column for are skipped.
 
 ```bash
 python skills/schema-harmonization/scripts/apply_resolution_pass.py \
@@ -79,7 +79,7 @@ python skills/schema-harmonization/scripts/apply_resolution_pass.py \
   --dry-run
 ```
 
-Use this after column names are aligned to the schema. It fits obs / cell-index tables with several ontology columns (organism, tissue, cell_type, assay, …) and simple cross-reference columns (e.g. Ensembl ID in place). It does **not** replace fan-out workflows (`resolve_proteins`, `resolve_molecules`, `resolve_guide_sequences`) or custom ontology passes (`development_stage`, `ethnicity` — bindings are `custom` and the script skips them with a message; see **references/ontology_resolution.md**). Fields whose authority has no resolver (DOI, PubMed, GenBank, …) are skipped the same way. Optional `--organism` and `--input-type` apply to every planned pass; `--reason` overrides the default per-field reason. Do not combine `--from-schema` with `--fanout` or manual `--tool` / `--column` / `--resolution-field-name`.
+Use this after column names are aligned to the schema. It fits obs / cell-index tables with several ontology columns (organism, tissue, cell_type, assay, …) and simple cross-reference columns (e.g. Ensembl ID in place). It does **not** replace fan-out workflows (`resolve_proteins`, `resolve_molecules`, `resolve_guide_sequences`) (see **references/ontology_resolution.md** for ontology fields). Fields whose authority has no resolver (DOI, PubMed, GenBank, …) are skipped with a message. Optional `--organism` and `--input-type` reach every planned pass whose tool takes them; `--reason` overrides the default per-field reason. Do not combine `--from-schema` with `--fanout` or manual `--tool` / `--column` / `--resolution-field-name` / `--ontology`.
 
 **Fan-out mode (`--fanout`)** — for multi-field resolvers (e.g. `resolve_guide_sequences`) where one expensive call fills several correlated columns. Resolves the distinct values of `--key-column` once, then fans each resolution field out to a target column via a single keyed `MergeColumns` merge. Map fields with repeated `--map FIELD:COLUMN`; target columns that do not exist yet are auto-created (null-initialized, type inferred). Driving the single-column script once per field would re-run the resolver each time, so prefer `--fanout` here. Details in **references/auditable_curation.md**; a worked example in **references/genetic_perturbation_resolution.md**.
 

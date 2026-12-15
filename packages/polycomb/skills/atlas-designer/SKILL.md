@@ -87,7 +87,7 @@ ingestion validation.
 - Pointers for spaces with a feature axis carry `feature_registry_schema`; raw spaces (image tiles) omit it.
 - Every table has at most one `stable_uid` field; composite identities are a single derived field marked stable.
 - Scalar references use `registry_key`; polymorphic references use `polymorphic_registry_key` with a companion discriminator column; both are named `*_uid`/`*_uids`.
-- Ontology terms use `ontology_aligned`; external database IDs use `cross_reference`; values are the registry **value** strings (e.g. `NCBITaxon`, `UniProt`), which the validator checks against `polycomb.registry`.
+- Ontology terms use `ontology_aligned`; external database IDs use `cross_reference`; ontology values name an OLS ontology (e.g. `NCBITaxon`, `CL`) and database values are `CrossReferenceDbRegistry` **value** strings (e.g. `UniProt`); the validator checks both against `polycomb.registry`.
 - Dataset-level aggregates use `summary` with a valid `op` (`count`, `nunique`, `unique`).
 - Columns with multiple roles use a `markers:` block (→ `combine_markers`).
 - Enum-typed fields replace value-checking validators; only `require_any`/`equal_length` constraints and `computed` fields are used — no hand-written validators.

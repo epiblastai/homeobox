@@ -20,7 +20,7 @@ The entry point is a zero-argument function returning a list of `Backend`s. A `B
 - **Installing activates it.** Plugins load on the first resolver call. Uninstalling restores the built-ins. Two plugins claiming one tool, or a plugin that fails to import, raise an error rather than silently falling back.
 - **Checked results.** A backend must return one result per input; passing an option the active backend does not declare raises `TypeError`.
 - **See what is active** with `polycomb backends` (`--json` for machine-readable output): every tool, its source (`builtin` or the plugin's entry-point name), description, and accepted options.
-- **Same output, different evidence.** A plugin returns the same result fields, but confidence, `source` values and which inputs resolve can differ from the built-in. The ontology hierarchy helpers (`get_ontology_ancestors` and friends) always read the reference DB, so a backend built on a different ontology release can disagree with them.
+- **Same output, different evidence.** A plugin returns the same result fields, but confidence, `source` values and which inputs resolve can differ from the built-in. The ontology hierarchy helpers (`get_ontology_ancestors` and friends) always query OLS, so a backend built on a different ontology release can disagree with them.
 
 ## The pipeline
 
@@ -47,10 +47,9 @@ Resolution is backed by a LanceDB **reference database** — a set of tables tha
 | Table | Holds |
 |-------|-------|
 | `organisms` | Organism metadata (common/scientific name, Ensembl prefix) |
-| `ontology_terms` | Unified ontology terms (cell types, tissues, diseases, …) |
 | `guide_rnas` | Guide-RNA resolution cache |
 
-Ontology lookups load their table into in-memory name/synonym indices (cached with `lru_cache`); the others query LanceDB directly. Cell lines resolve against the Cellosaurus tables instead (`cellosaurus_cell_lines` / `cellosaurus_synonyms`, built monthly and published to the Hugging Face dataset `epiblastai/polycomb-cellosaurus`; see `polycomb.cellosaurus_tables`).
+Cell lines resolve against the Cellosaurus tables instead (`cellosaurus_cell_lines` / `cellosaurus_synonyms`, built monthly and published to the Hugging Face dataset `epiblastai/polycomb-cellosaurus`; see `polycomb.cellosaurus_tables`). Ontology terms have no local table: they resolve through OLS.
 
 The `guide_rnas` table is a true **read-write cache**, including a negative cache: guide resolution runs an expensive BLAT alignment, so both successful coordinates **and** misses (`resolved_value=None`) are written back, so a sequence is never aligned twice. After any resolution with external fallbacks, newly resolved values are written back to the reference DB via the pipeline's cache-write stage; a `CacheSink` returning `None` for a record skips persisting it.
 
@@ -71,13 +70,13 @@ When a value misses the local cache, the built-in backends cascade to external s
 | Molecules (cid) | PubChem tables (`pubchem_compounds`) | PubChem |
 | Guide RNAs | `guide_rnas` cache | UCSC BLAT → Ensembl overlap annotation |
 | Cell lines | Cellosaurus tables (`cellosaurus_synonyms`, on Hugging Face): exact, then ignoring punctuation and spaces | *(none — local only)* |
-| Ontology terms | `ontology_terms` indices | OLS |
+| Ontology terms | *(none)* | OLS: CURIE lookup, else exact label/synonym search within the ontology |
 
 Default rate limits are set per endpoint (e.g. PubChem 5/s, Ensembl 15/s, UniProt 10/s, mygene 10/s, OLS 10/s, NCBI 3/s, UCSC BLAT 1/s). External libraries used include `pubchempy`, `gget` (BLAT), `mygene`, and REST calls to Ensembl, ChEMBL, and OLS.
 
 ## Resolver entrypoints
 
-Each function takes a `list[str]` of values and returns a `ResolutionReport`. All of them also accept backend-specific keyword options; the built-ins accept none. The notes describe the built-in backends:
+Each function takes a `list[str]` of values and returns a `ResolutionReport`. All of them also accept backend-specific keyword options; the built-ins accept none unless noted. The notes describe the built-in backends:
 
 | Function | Resolves to | Notes |
 |----------|-------------|-------|
@@ -85,25 +84,18 @@ Each function takes a `list[str]` of values and returns a `ResolutionReport`. Al
 | `resolve_proteins(values, organism="human", input_type="auto")` | UniProt ID (+ name, gene, sequence) | `input_type` routes name vs. UniProt-accession lanes; `auto` detects per value. Outside human and mouse, accessions come back unresolved (gget cannot look them up). |
 | `resolve_molecules(values, input_type="name")` | PubChem CID (+ SMILES, InChIKey, …) | `input_type` is `name`, `smiles`, or `cid`. |
 | `resolve_guide_sequences(sequences, organism="human")` | Genomic coordinates + intended gene | BLAT + Ensembl overlap, cached in `guide_rnas`. |
-| `resolve_cell_types(values)` | `CL:` term | |
-| `resolve_tissues(values)` | `UBERON:` term | |
-| `resolve_diseases(values)` | `MONDO:` term | |
-| `resolve_organisms(values)` | `NCBITaxon:` term | |
-| `resolve_assays(values)` | `EFO:` term | |
+| `resolve_ontology_terms(values, ontology)` | Term of `ontology` (label + CURIE) | `ontology` is any OLS ontology, by OLS id or CURIE prefix in any case: `CL`, `UBERON`, `MONDO`, `NCBITaxon`, `EFO`, `HsapDv`, `HANCESTRO`, `PATO`, …. A CURIE or exact label scores 1.0, an exact synonym 0.9; terms the ontology only imports are skipped. |
 | `resolve_cell_lines(values)` | Cellosaurus ID (+ species, disease, …) | Option `snapshot` pins a build, e.g. `cellosaurus-57.0`. Flags problematic lines in `problematic`. |
-| `resolve_development_stages(values, organism=None)` | `HsapDv:` / `MmusDv:` term | Pass `organism` to pick the ontology. |
-| `resolve_ethnicities(values)` | `HANCESTRO:` term | |
-| `resolve_sexes(values)` | `PATO:` term | Hardcoded terms. |
 
-There is one tool per `OntologyEntity` (`ENTITY_TO_TOOL`). `resolve_ontology_terms(values, entity, organism=None)` dispatches to the entity's tool, so an override of e.g. `resolve_cell_types` applies however the entity is resolved, and its report is labelled with that tool's name. `organism` only reaches development-stage backends.
+The ontologies OLS serves are listed in `polycomb/ols_ontologies.py`, committed to the repository; regenerate it with `scripts/update_ols_ontologies.py` when OLS adds one. `get_ols_ontology(name)` looks one up and raises `ValueError` for a name OLS does not serve.
 
 ## Registries
 
-`polycomb/registry.py` defines the **authorities** that resolution targets and binds each one to the resolver that fills it. Two enums name the authorities:
+`polycomb/registry.py` defines the **authorities** that resolution targets and binds each one to the resolver that fills it:
 
-- **`OntologyRegistry`** — ontology prefixes that share the unified `ontology_terms` table: `CL` (cell types), `UBERON` (tissues), `MONDO` (diseases), `NCBITaxon` (organisms), `EFO` (assays), `HANCESTRO` (ancestry), `HsapDv`/`MmusDv` (developmental stage).
+- **Ontologies** — any ontology OLS serves. `parse_ontology(name)` returns the `OLSOntology` a schema's `ontology_name` names, and `ontology_binding(ontology)` binds it to `resolve_ontology_terms` with `ontology=<its OLS id>`.
 - **`CrossReferenceDbRegistry`** — external identifier authorities: `ENSEMBL`, `GENCODE`, `NCBI Gene`, `UniProt`, `PubChem`, `Cellosaurus`, `ChEMBL`, `InChI`, plus reference-only ones (`DOI`, `PubMed`, `GenBank`, `RefSeq`, …) that have no resolver.
 
-These map a schema field's declared authority to the right resolution behavior. `ONTOLOGY_BINDINGS` and `CROSSREF_BINDINGS` associate each registry value with a `ResolverBinding` — which resolver `tool` to call, which result field holds the identifier, extra resolver kwargs (e.g. `input_type="ensembl_id"` for `ENSEMBL`), whether organism context is required, and the resolution `mode` (`single` for automatic one-column passes, `custom` for manual handling, `none` for authorities with no resolver). `RESOLVER_TOOLS` is the registry of callable resolver functions (the contracts above) keyed by name; `resolve_development_stages`, `resolve_ethnicities` and `resolve_sexes` are not registered yet, so their authorities stay `custom`.
+These map a schema field's declared authority to the right resolution behavior. A `ResolverBinding` says which resolver `tool` to call, which result field holds the identifier, extra resolver kwargs (e.g. `input_type="ensembl_id"` for `ENSEMBL`, `ontology="cl"` for `CL`), and the resolution `mode` (`single` for automatic one-column passes, `none` for authorities with no resolver); `CROSSREF_BINDINGS` holds one per cross-reference authority. `RESOLVER_TOOLS` is the registry of callable resolver functions (the contracts above) keyed by name.
 
 This binding is what lets harmonization auto-discover resolvable fields from a schema: the `apply_resolution_pass.py --from-schema` mode reads a table's `OntologyAlignedField` / `CrossReferenceField` markers, looks up each field's authority in these bindings, and runs the bound resolver — one pass per resolvable field. See [Curation](curation.md) for how the resulting resolutions become audited table mutations.

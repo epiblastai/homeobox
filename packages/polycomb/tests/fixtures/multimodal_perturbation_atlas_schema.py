@@ -25,7 +25,7 @@ from homeobox.schema import (
 from lancedb.pydantic import LanceModel
 from pydantic import Field, model_validator
 
-from polycomb.registry import CrossReferenceDbRegistry, OntologyRegistry
+from polycomb.registry import CrossReferenceDbRegistry
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -184,15 +184,11 @@ class AtlasDatasetSchema(DatasetSchema):
 class DonorSchema(RegistryBaseSchema):
     age_years: float | None = None
     sex: str | None = None
-    ethnicity: str | None = OntologyAlignedField.declare(ontology_name=OntologyRegistry.HANCESTRO)
+    ethnicity: str | None = OntologyAlignedField.declare(ontology_name="HANCESTRO")
     cause_of_death: str | None = None  # for postmortem tissue
     pmi_hours: float | None = None  # postmortem interval in hours
-    clinical_diagnosis: str | None = OntologyAlignedField.declare(
-        ontology_name=OntologyRegistry.MONDO
-    )
-    pathological_diagnosis: str | None = OntologyAlignedField.declare(
-        ontology_name=OntologyRegistry.MONDO
-    )
+    clinical_diagnosis: str | None = OntologyAlignedField.declare(ontology_name="MONDO")
+    pathological_diagnosis: str | None = OntologyAlignedField.declare(ontology_name="MONDO")
 
     # Free-text notes about the donor
     description: str | None = None
@@ -245,7 +241,7 @@ class GenomicFeatureSchema(FeatureBaseSchema):
     ensembl_version: str | None = None
 
     # The organism this feature belongs to, e.g. "human", "mouse"
-    organism: str = OntologyAlignedField.declare(ontology_name=OntologyRegistry.NCBITAXON)
+    organism: str = OntologyAlignedField.declare(ontology_name="NCBITaxon")
 
     @model_validator(mode="after")
     def validate_feature_type(self) -> Self:
@@ -270,7 +266,7 @@ class ReferenceSequenceSchema(FeatureBaseSchema):
     # The role this sequence plays in the assembly; uses the SequenceRole enum
     sequence_role: SequenceRole
 
-    organism: str = OntologyAlignedField.declare(ontology_name=OntologyRegistry.NCBITAXON)
+    organism: str = OntologyAlignedField.declare(ontology_name="NCBITaxon")
     # The genome assembly name, e.g. "GRCh38", "GRCm39"
     assembly: str
 
@@ -308,7 +304,7 @@ class ProteinSchema(FeatureBaseSchema):
     # The primary gene name encoding this protein, e.g., "TP53"
     gene_name: str | None
     # The organism
-    organism: str | None = OntologyAlignedField.declare(ontology_name=OntologyRegistry.NCBITAXON)
+    organism: str | None = OntologyAlignedField.declare(ontology_name="NCBITaxon")
     # The amino acid sequence
     sequence: str | None
     # Length of the amino acid sequence
@@ -462,23 +458,21 @@ class BiologicPerturbationSchema(RegistryBaseSchema):
 
 class CellIndex(HoxBaseSchema):
     # Assay used as EFO
-    assay: str = OntologyAlignedField.declare(ontology_name=OntologyRegistry.EFO)
+    assay: str = OntologyAlignedField.declare(ontology_name="EFO")
     # The organism that the cells in this sample come from
-    organism: str = OntologyAlignedField.declare(ontology_name=OntologyRegistry.NCBITAXON)
+    organism: str = OntologyAlignedField.declare(ontology_name="NCBITaxon")
     # Cell line used
     cell_line: str | None = CrossReferenceField.declare(
         database_name=CrossReferenceDbRegistry.CELLOSAURUS
     )
     # Annotated cell type, does not apply to immortalized cell lines or iPSC-derived cells
     # Generally should only be used for primary cells or well-annotated cell lines like PBMCs
-    cell_type: str | None = OntologyAlignedField.declare(ontology_name=OntologyRegistry.CL)
+    cell_type: str | None = OntologyAlignedField.declare(ontology_name="CL")
     # Development stage, disease, and tissue only apply to primary cells. For example, `disease`
     # should be null even for a "cancer cell line".
-    development_stage: str | None = OntologyAlignedField.declare(
-        ontology_name=OntologyRegistry.HSAPDV
-    )
-    disease: str | None = OntologyAlignedField.declare(ontology_name=OntologyRegistry.MONDO)
-    tissue: str | None = OntologyAlignedField.declare(ontology_name=OntologyRegistry.UBERON)
+    development_stage: str | None = OntologyAlignedField.declare(ontology_name="HsapDv")
+    disease: str | None = OntologyAlignedField.declare(ontology_name="MONDO")
+    tissue: str | None = OntologyAlignedField.declare(ontology_name="UBERON")
     donor_uid: str | None = RegistryKeyField.declare(target_schema=DonorSchema)
     # Number of days the cells were cultured in vitro before profiling, if applicable.
     days_in_vitro: float | None

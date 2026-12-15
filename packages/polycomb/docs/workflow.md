@@ -87,7 +87,7 @@ Harmonize every staged table to its target schema class. Mutations go through th
 
 | Script | Purpose |
 |--------|---------|
-| `apply_resolution_pass.py` | Run a single resolver (`resolve_genes`, `resolve_cell_types`, …) on one column, or fan out a multi-field resolver with `--fanout`. |
+| `apply_resolution_pass.py` | Run a single resolver (`resolve_genes`, `resolve_ontology_terms`, …) on one column, or fan out a multi-field resolver with `--fanout`. |
 
 Most harmonization work is custom curation transactions planned per table; the script accelerates the common single-column resolution passes.
 

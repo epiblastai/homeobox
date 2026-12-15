@@ -6,6 +6,7 @@ No coupling to ingestion_utils.py or LanceDB.
 """
 
 from polycomb._version import __version__
+from polycomb.cell_lines import resolve_cell_lines
 from polycomb.curation import (
     AddColumn,
     ApplyResult,
@@ -66,22 +67,13 @@ from polycomb.ncbi import (
     link_accessions,
     search_pubmed_by_title,
 )
+from polycomb.ols import OLSOntology, get_ols_ontology
 from polycomb.ontologies import (
-    OntologyEntity,
     get_ontology_ancestors,
     get_ontology_descendants,
     get_ontology_siblings,
     get_ontology_term_id,
-    resolve_assays,
-    resolve_cell_lines,
-    resolve_cell_types,
-    resolve_development_stages,
-    resolve_diseases,
-    resolve_ethnicities,
     resolve_ontology_terms,
-    resolve_organisms,
-    resolve_sexes,
-    resolve_tissues,
 )
 from polycomb.perturbations import (
     GeneticPerturbationType,
@@ -94,7 +86,6 @@ from polycomb.perturbations import (
 from polycomb.proteins import resolve_proteins
 from polycomb.registry import (
     CrossReferenceDbRegistry,
-    OntologyRegistry,
     ResolverBinding,
     crossref_binding,
     ontology_binding,
@@ -148,7 +139,6 @@ __all__ = [
     "write_reference_db_config",
     "reference_table_exists",
     "CrossReferenceDbRegistry",
-    "OntologyRegistry",
     "parse_crossref",
     "parse_ontology",
     "ResolverBinding",
@@ -168,19 +158,13 @@ __all__ = [
     "clean_compound_name",
     "is_control_compound",
     "canonicalize_smiles",
-    # Ontologies
-    "OntologyEntity",
+    # Ontologies (OLS)
+    "OLSOntology",
+    "get_ols_ontology",
     "resolve_ontology_terms",
     "get_ontology_term_id",
-    "resolve_cell_types",
+    # Cell lines
     "resolve_cell_lines",
-    "resolve_tissues",
-    "resolve_diseases",
-    "resolve_organisms",
-    "resolve_assays",
-    "resolve_development_stages",
-    "resolve_ethnicities",
-    "resolve_sexes",
     # Ontology hierarchy
     "get_ontology_ancestors",
     "get_ontology_descendants",

@@ -4,7 +4,7 @@ import pytest
 
 from build_apps.cellosaurus import build, tables
 from polycomb import cellosaurus_tables
-from polycomb.ontologies import OntologyEntity, resolve_cell_lines, resolve_ontology_terms
+from polycomb.cell_lines import resolve_cell_lines
 from tests.build_apps.cellosaurus_fixtures import ENTRIES, write_file
 
 
@@ -90,11 +90,6 @@ def test_snapshot_pins_a_build(tmp_path, cellosaurus_db):
     pinned = resolve("KB", snapshot="cellosaurus-57.0")
     assert (pinned.cellosaurus_id, pinned.cellosaurus_release) == ("CVCL_0372", "57.0")
     assert pinned.problematic is not None
-
-
-def test_resolve_ontology_terms_passes_the_snapshot(cellosaurus_db):
-    report = resolve_ontology_terms(["HeLa"], OntologyEntity.CELL_LINE, snapshot="cellosaurus-57.0")
-    assert (report.tool, report.results[0].cellosaurus_id) == ("resolve_cell_lines", "CVCL_0030")
 
 
 def test_unknown_options_are_refused(cellosaurus_db):

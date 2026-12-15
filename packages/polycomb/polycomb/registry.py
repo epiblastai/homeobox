@@ -7,35 +7,16 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
+from polycomb.cell_lines import resolve_cell_lines
 from polycomb.genes import resolve_genes
 from polycomb.guide_rna import resolve_guide_sequences
 from polycomb.molecules import resolve_molecules
-from polycomb.ontologies import (
-    OntologyEntity,
-    resolve_assays,
-    resolve_cell_lines,
-    resolve_cell_types,
-    resolve_diseases,
-    resolve_organisms,
-    resolve_tissues,
-)
+from polycomb.ols import OLSOntology, get_ols_ontology
+from polycomb.ontologies import resolve_ontology_terms
 from polycomb.proteins import resolve_proteins
 from polycomb.types import ResolutionReport
 
-ResolutionMode = Literal["single", "custom", "none"]
-
-
-class OntologyRegistry(StrEnum):
-    """Ontology prefixes loaded into the unified ``ontology_terms`` table."""
-
-    CL = "CL"
-    UBERON = "UBERON"
-    MONDO = "MONDO"
-    NCBITAXON = "NCBITaxon"
-    EFO = "EFO"
-    HSAPDV = "HsapDv"
-    MMUSDV = "MmusDv"
-    HANCESTRO = "HANCESTRO"
+ResolutionMode = Literal["single", "none"]
 
 
 class CrossReferenceDbRegistry(StrEnum):
@@ -57,13 +38,13 @@ class CrossReferenceDbRegistry(StrEnum):
     CHEMBL = "ChEMBL"
 
 
-def parse_ontology(value: str) -> OntologyRegistry:
-    """Parse a schema ``ontology_name`` string into :class:`OntologyRegistry`."""
-    try:
-        return OntologyRegistry(value)
-    except ValueError as exc:
-        known = ", ".join(sorted(member.value for member in OntologyRegistry))
-        raise ValueError(f"Unknown ontology {value!r}. Known ontologies: {known}") from exc
+def parse_ontology(value: str) -> OLSOntology:
+    """Parse a schema ``ontology_name`` string into the OLS ontology it names.
+
+    Any ontology OLS serves is accepted, by OLS id or CURIE prefix in any case
+    (see :func:`polycomb.ols.get_ols_ontology`). Raises ``ValueError`` otherwise.
+    """
+    return get_ols_ontology(value)
 
 
 def parse_crossref(value: str) -> CrossReferenceDbRegistry:
@@ -84,9 +65,7 @@ class ResolverBinding:
     tool: str
     resolution_field: str = "resolved_value"
     resolver_kwargs: dict[str, Any] = field(default_factory=dict)
-    requires_organism: bool = False
     mode: ResolutionMode = "single"
-    ontology_entity: OntologyEntity | None = None
 
 
 @dataclass(frozen=True)
@@ -96,31 +75,6 @@ class ResolverTool:
 
 
 _CROSSREF_NONE = ResolverBinding(tool="", mode="none")
-
-ONTOLOGY_BINDINGS: dict[OntologyRegistry, ResolverBinding] = {
-    OntologyRegistry.CL: ResolverBinding(tool="resolve_cell_types"),
-    OntologyRegistry.UBERON: ResolverBinding(tool="resolve_tissues"),
-    OntologyRegistry.MONDO: ResolverBinding(tool="resolve_diseases"),
-    OntologyRegistry.NCBITAXON: ResolverBinding(tool="resolve_organisms"),
-    OntologyRegistry.EFO: ResolverBinding(tool="resolve_assays"),
-    OntologyRegistry.HANCESTRO: ResolverBinding(
-        tool="resolve_ontology_terms",
-        mode="custom",
-        ontology_entity=OntologyEntity.ETHNICITY,
-    ),
-    OntologyRegistry.HSAPDV: ResolverBinding(
-        tool="resolve_ontology_terms",
-        mode="custom",
-        ontology_entity=OntologyEntity.DEVELOPMENT_STAGE,
-        requires_organism=True,
-    ),
-    OntologyRegistry.MMUSDV: ResolverBinding(
-        tool="resolve_ontology_terms",
-        mode="custom",
-        ontology_entity=OntologyEntity.DEVELOPMENT_STAGE,
-        requires_organism=True,
-    ),
-}
 
 CROSSREF_BINDINGS: dict[CrossReferenceDbRegistry, ResolverBinding] = {
     CrossReferenceDbRegistry.ENSEMBL: ResolverBinding(
@@ -155,12 +109,12 @@ CROSSREF_BINDINGS: dict[CrossReferenceDbRegistry, ResolverBinding] = {
 }
 
 
-def ontology_binding(ontology: OntologyRegistry) -> ResolverBinding:
-    """Return the resolver binding for an ontology authority."""
-    try:
-        return ONTOLOGY_BINDINGS[ontology]
-    except KeyError as exc:
-        raise KeyError(f"No resolver binding for ontology {ontology!r}") from exc
+def ontology_binding(ontology: OLSOntology) -> ResolverBinding:
+    """Return the resolver binding for an ontology: an OLS search within it."""
+    return ResolverBinding(
+        tool="resolve_ontology_terms",
+        resolver_kwargs={"ontology": ontology.ontology_id},
+    )
 
 
 def crossref_binding(database: CrossReferenceDbRegistry) -> ResolverBinding:
@@ -176,11 +130,7 @@ RESOLVER_TOOLS: dict[str, ResolverTool] = {
     "resolve_proteins": ResolverTool(resolve_proteins),
     "resolve_molecules": ResolverTool(resolve_molecules),
     "resolve_guide_sequences": ResolverTool(resolve_guide_sequences, values_param="sequences"),
-    "resolve_cell_types": ResolverTool(resolve_cell_types),
-    "resolve_tissues": ResolverTool(resolve_tissues),
-    "resolve_diseases": ResolverTool(resolve_diseases),
-    "resolve_organisms": ResolverTool(resolve_organisms),
-    "resolve_assays": ResolverTool(resolve_assays),
+    "resolve_ontology_terms": ResolverTool(resolve_ontology_terms),
     "resolve_cell_lines": ResolverTool(resolve_cell_lines),
 }
 
@@ -190,25 +140,12 @@ def list_resolver_tools() -> list[str]:
 
 
 def _validate_bindings() -> None:
-    missing_ontology = set(OntologyRegistry) - set(ONTOLOGY_BINDINGS)
-    if missing_ontology:
-        raise RuntimeError(
-            f"OntologyRegistry members missing bindings: {sorted(missing_ontology, key=str)}"
-        )
-
     missing_crossref = set(CrossReferenceDbRegistry) - set(CROSSREF_BINDINGS)
     if missing_crossref:
         raise RuntimeError(
             f"CrossReferenceDbRegistry members missing bindings: "
             f"{sorted(missing_crossref, key=str)}"
         )
-
-    for ontology, binding in ONTOLOGY_BINDINGS.items():
-        if binding.mode == "single" and binding.tool not in RESOLVER_TOOLS:
-            raise RuntimeError(
-                f"Ontology {ontology.value!r} binding tool {binding.tool!r} "
-                f"is not registered in RESOLVER_TOOLS"
-            )
 
     for database, binding in CROSSREF_BINDINGS.items():
         if binding.mode == "single" and binding.tool not in RESOLVER_TOOLS:
