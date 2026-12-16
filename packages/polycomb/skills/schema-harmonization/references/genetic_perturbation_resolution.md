@@ -30,10 +30,12 @@ This reference is designed to guide you through the specific resolution consider
 - **Missing ≠ control.** A null or empty target does not imply a negative control.
 - **Don't guess required guide-level fields.** If the schema requires a guide sequence, coordinates, or strand and the data lacks them, stop and ask the user rather than fabricating values unless the user explicitly approves nulls.
 - **Deduplicate before resolving guides.** Guide sequences repeat across many rows and every backend calls an external service — resolve the distinct set, then map results back.
+- **One row per distinct guide sequence.** A library may list the same sequence under several IDs; treat these as one reagent. Compare normalized sequences (uppercase, strip whitespace, `U`→`T`), keep one survivor (prefer the ID other tables reference), and repoint referencing join keys to it. Report duplicates with conflicting annotations. No curation op deletes rows — show the user the duplicate groups and ask how to collapse them rather than editing Lance directly.
 - **Check the guide backend before a large run.** If `polycomb backends` shows `builtin` for `resolve_guide_sequences`, every guide is a separate UCSC BLAT query, which UCSC rate limits severely and nothing caches. For more than a handful of guides, stop and suggest the user install the bowtie plugin from https://github.com/epiblastai/metadata-servers rather than starting a run that may take hours or get blocked.
 - **Ambiguity → ask.** If delimiters, control labels, or join keys are ambiguous, ask the user instead of guessing.
 - **Guide resolution is the assembly-safe source for coordinates.** A reagent ID often encodes a position, but in the design assembly (commonly hg19) — putting those numbers in a GRCh38 schema is silently wrong. Re-resolving the guides lands every field in one assembly, reported in each result's `assembly`. Only parse coordinates out of identifiers once you have confirmed the assembly matches the schema.
 - **Check the guide backend's options.** `polycomb backends` lists what the active backend accepts, passed as extra keyword arguments to `resolve_guide_sequences`. The bowtie plugin, for example, takes `assembly` (the build the library was designed against; results are always in the latest build) and `trim_appended_g` (retry guides stored with a 5' G the genome lacks). The built-in backend accepts none. From `apply_resolution_pass.py`, pass them as `--option KEY=VALUE` (e.g. `--option trim_appended_g=true --option assembly=hg19`).
+- **Verify the genome build.** The wrong build silently mangles results. Determine the library's design build (README, publication methods, coordinates in reagent IDs) and pass it via `assembly` if the backend supports it. Afterwards, spot-check a sample across chromosomes: where the library states an intended gene, the resolved gene should match; where it states a location, the chromosome should match and positions be close (allowing for build differences). Many unresolved guides or gene/chromosome mismatches mean the wrong build — re-run, or ask the user if the build is unclear.
 - **Keep authoritative existing annotation.** When a library already annotates design intent (e.g. `intended_gene_name`/`intended_ensembl_gene_id`), prefer it over re-derivation — genomic overlap from `resolve_guide_sequences` is a re-derivation, the library column is the intent — and only resolve the fields the data lacks.
 - **Leftover raw columns are dropped at finalization.** Raw QC and reagent-pair columns that map to no schema field are removed by `DropColumn` in the finalization step, not during resolution.
 
@@ -92,7 +94,7 @@ coordinates = [
 report = annotate_genomic_coordinates(coordinates, organism="human")
 ```
 
-After inferring coordinates or target context for a large screen, spot-check 3–5 guides with `resolve_guide_sequences()` to confirm the mapping.
+After inferring coordinates or target context for a large screen, spot-check 3–5 guides with `resolve_guide_sequences()` to confirm the mapping. Also compare results against any gene or location the library states before applying them.
 
 ### Local helpers
 
