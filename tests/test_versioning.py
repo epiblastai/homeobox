@@ -457,6 +457,12 @@ class TestStorelessCheckout:
             _zarr_uri_from_db_uri("s3://bucket/prefix/lance_db") == "s3://bucket/prefix/zarr_store"
         )
 
+    def test_az_uri_keeps_full_prefix(self):
+        from homeobox.atlas import _store_from_uri
+
+        store = _store_from_uri("az://container/a/b/zarr_store", account_name="acct")
+        assert str(store.prefix) == "a/b/zarr_store"
+
 
 class TestIngestionGuard:
     """Ingestion must fail with a clear message when schema is None."""

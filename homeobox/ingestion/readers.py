@@ -6,7 +6,6 @@ whitelist respected) is the converter's job. One reader works for any
 feature space.
 """
 
-import subprocess
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any, Protocol
@@ -287,68 +286,53 @@ class COOReader:
         non-decreasing both within and across chunks (the cell-sorted invariant
         the CSR-by-batch construction depends on).
         """
-        cell_col_name = f"column_{self.cell_col + 1}"
-        gene_col_name = f"column_{self.gene_col + 1}"
-        value_col_name = f"column_{self.value_col + 1}"
-
-        # gzip via subprocess is faster than the Python gzip module for the
-        # large files this reader targets; plain files are opened directly.
-        is_gzip = str(self.coo_path).endswith(".gz")
-        if is_gzip:
-            proc = subprocess.Popen(["gzip", "-dc", str(self.coo_path)], stdout=subprocess.PIPE)
-            source = proc.stdout
-        else:
-            proc = None
-            source = open(self.coo_path, "rb")
+        # Scanning the path (rather than an open handle or a pipe) lets polars
+        # stream the file, gzip included, instead of buffering it whole.
+        csv_kwargs = {"has_header": False, "separator": self.separator}
+        # Look the auto-generated column names up by position: polars numbers
+        # headerless columns from 1 before 2.0 and from 0 after.
+        names = pl.scan_csv(self.coo_path, **csv_kwargs).collect_schema().names()
+        cell_col_name = names[self.cell_col]
+        gene_col_name = names[self.gene_col]
+        value_col_name = names[self.value_col]
+        batches = pl.scan_csv(
+            self.coo_path,
+            **csv_kwargs,
+            schema_overrides={
+                gene_col_name: pl.Int32,
+                cell_col_name: pl.Int32,
+                value_col_name: pl.Int32,
+            },
+        ).collect_batches(chunk_size=self.read_batch_rows, maintain_order=True, lazy=True)
 
         prev_last_cell = -1
-        try:
-            reader = pl.read_csv_batched(
-                source,
-                has_header=False,
-                separator=self.separator,
-                batch_size=self.read_batch_rows,
-                schema_overrides={
-                    gene_col_name: pl.Int32,
-                    cell_col_name: pl.Int32,
-                    value_col_name: pl.Int32,
-                },
-            )
-            while True:
-                batches = reader.next_batches(1)
-                if not batches:
-                    break
-                batch = batches[0]
-                cells = batch[cell_col_name].to_numpy().astype(np.int64) - self.offset
-                genes = batch[gene_col_name].to_numpy().astype(np.int64) - self.offset
-                vals = batch[value_col_name].to_numpy()
-                if cells.size == 0:
-                    continue
+        for batch in batches:
+            cells = batch[cell_col_name].to_numpy().astype(np.int64) - self.offset
+            genes = batch[gene_col_name].to_numpy().astype(np.int64) - self.offset
+            vals = batch[value_col_name].to_numpy()
+            if cells.size == 0:
+                continue
 
-                if not np.all(cells[1:] >= cells[:-1]) or cells[0] < prev_last_cell:
-                    raise ValueError(
-                        "COO file is not sorted by cell index; COOReader requires "
-                        "cell-sorted input. Sort the file by the cell column first."
-                    )
-                prev_last_cell = int(cells[-1])
+            if not np.all(cells[1:] >= cells[:-1]) or cells[0] < prev_last_cell:
+                raise ValueError(
+                    "COO file is not sorted by cell index; COOReader requires "
+                    "cell-sorted input. Sort the file by the cell column first."
+                )
+            prev_last_cell = int(cells[-1])
 
-                cmin, cmax = int(cells[0]), int(cells[-1])
-                if cmin < 0 or cmax >= self.n_rows:
-                    raise ValueError(
-                        f"cell index out of range [0, {self.n_rows}): saw [{cmin}, {cmax}]. "
-                        f"Check one_indexed ({self.offset == 1}) and n_rows."
-                    )
-                gmin, gmax = int(genes.min()), int(genes.max())
-                if gmin < 0 or gmax >= self.n_features:
-                    raise ValueError(
-                        f"feature index out of range [0, {self.n_features}): saw [{gmin}, {gmax}]. "
-                        f"Check one_indexed ({self.offset == 1}) and n_features."
-                    )
-                yield cells, genes, vals
-        finally:
-            source.close()
-            if proc is not None:
-                proc.wait()
+            cmin, cmax = int(cells[0]), int(cells[-1])
+            if cmin < 0 or cmax >= self.n_rows:
+                raise ValueError(
+                    f"cell index out of range [0, {self.n_rows}): saw [{cmin}, {cmax}]. "
+                    f"Check one_indexed ({self.offset == 1}) and n_rows."
+                )
+            gmin, gmax = int(genes.min()), int(genes.max())
+            if gmin < 0 or gmax >= self.n_features:
+                raise ValueError(
+                    f"feature index out of range [0, {self.n_features}): saw [{gmin}, {gmax}]. "
+                    f"Check one_indexed ({self.offset == 1}) and n_features."
+                )
+            yield cells, genes, vals
 
     def _emit(
         self,

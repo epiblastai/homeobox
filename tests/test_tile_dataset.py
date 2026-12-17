@@ -315,6 +315,22 @@ def test_tile_to_anndata_raises_with_endpoint_hint(single_group_tile_atlas):
     assert "as_spatial_batch" in msg
 
 
+def test_spatial_batch_split_matches_to_spatial_batch(single_group_tile_atlas):
+    """materialize_spatial_batch_rows + spatial_batch_from_rows == to_spatial_batch."""
+    atlas, _ = single_group_tile_atlas
+    expected = atlas.query().to_spatial_batch(field_name="image_tiles")
+
+    rows = atlas.query().materialize_spatial_batch_rows("image_tiles")
+    batch = atlas.query().spatial_batch_from_rows(rows, "image_tiles")
+
+    assert len(batch.layers["raw"]) == len(expected.layers["raw"]) == len(rows)
+    for got, want in zip(batch.layers["raw"], expected.layers["raw"], strict=True):
+        np.testing.assert_array_equal(got, want)
+
+    with pytest.raises(TypeError, match="does not support as_fragments"):
+        atlas.query().materialize_fragments_rows("image_tiles")
+
+
 def test_tile_to_fragments_raises_with_endpoint_hint(single_group_tile_atlas):
     """Calling to_fragments on image_tiles surfaces a helpful endpoint error."""
     atlas, _ = single_group_tile_atlas

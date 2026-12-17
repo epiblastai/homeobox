@@ -1,5 +1,6 @@
 """Regression tests for AtlasQuery pointer-field hardening."""
 
+import io
 import os
 
 import anndata as ad
@@ -168,3 +169,123 @@ def test_unimodal_dataset_filters_to_requested_pointer_rows(image_first_mixed_at
     batch = ds.__getitems__([0, 1, 2])
     assert isinstance(batch, SparseBatch)
     assert batch.n_features == 3
+
+
+# -- materialize / reconstruct split ------------------------------------------
+#
+# The materializing and reconstructing queries are separate objects, and the
+# rows are round-tripped through Arrow IPC between them.
+
+
+def _roundtrip(obs_pl: pl.DataFrame) -> pl.DataFrame:
+    buf = io.BytesIO()
+    obs_pl.write_ipc(buf)
+    buf.seek(0)
+    return pl.read_ipc(buf)
+
+
+def _gene_query(atlas):
+    return atlas.query().features(["gene_1"], feature_space="gene_expression")
+
+
+def test_anndata_split_matches_to_anndata(image_first_mixed_atlas):
+    atlas = image_first_mixed_atlas
+    expected = _gene_query(atlas).to_anndata()
+
+    rows = _roundtrip(_gene_query(atlas).materialize_anndata_rows())
+    assert "gene_expression" in rows.columns
+    adata = _gene_query(atlas).anndata_from_rows(rows)
+
+    assert adata.obs_names.to_list() == expected.obs_names.to_list()
+    assert adata.var_names.to_list() == expected.var_names.to_list()
+    np.testing.assert_array_equal(adata.X.toarray(), expected.X.toarray())
+
+
+def test_anndata_row_batches_split_matches_to_batches(image_first_mixed_atlas):
+    atlas = image_first_mixed_atlas
+    expected = list(_gene_query(atlas).to_batches(batch_size=2))
+
+    row_batches = [
+        _roundtrip(rows)
+        for rows in _gene_query(atlas).materialize_anndata_row_batches(batch_size=2)
+    ]
+    assert [len(rows) for rows in row_batches] == [2, 1]
+    batches = [_gene_query(atlas).anndata_from_rows(rows) for rows in row_batches]
+
+    for got, want in zip(batches, expected, strict=True):
+        assert got.obs_names.to_list() == want.obs_names.to_list()
+        np.testing.assert_array_equal(got.X.toarray(), want.X.toarray())
+
+
+def test_anndata_row_batches_split_with_balanced_limit(image_first_mixed_atlas):
+    atlas = image_first_mixed_atlas
+    q = _gene_query(atlas).balanced_limit(2, "tissue")
+    row_batches = list(q.materialize_anndata_row_batches(batch_size=1))
+    assert [len(rows) for rows in row_batches] == [1, 1]
+    assert [b.n_obs for b in q.to_batches(batch_size=1)] == [1, 1]
+
+
+def test_multimodal_split_matches_to_multimodal(image_first_mixed_atlas):
+    atlas = image_first_mixed_atlas
+    expected = atlas.query().to_multimodal()
+
+    rows = _roundtrip(atlas.query().materialize_multimodal_rows())
+    result = atlas.query().multimodal_from_rows(rows)
+
+    assert set(result.mod) == set(expected.mod) == {"image_features", "gene_expression"}
+    assert result.obs.index.to_list() == expected.obs.index.to_list()
+    for name in expected.mod:
+        np.testing.assert_array_equal(result.present[name], expected.present[name])
+        got, want = result.mod[name].X, expected.mod[name].X
+        if sp.issparse(want):
+            got, want = got.toarray(), want.toarray()
+        np.testing.assert_array_equal(got, want)
+
+    mdata = atlas.query().mudata_from_rows(rows)
+    assert set(mdata.mod) == set(expected.mod)
+
+
+def test_unimodal_dataset_split_matches_to_unimodal_dataset(image_first_mixed_atlas):
+    atlas = image_first_mixed_atlas
+    expected = atlas.query().to_unimodal_dataset("gene_expression").__getitems__([0, 1, 2])
+
+    rows = _roundtrip(atlas.query().materialize_unimodal_dataset_rows("gene_expression"))
+    assert set(rows.columns) == {"image_features", "gene_expression", "_rowid"}
+    ds = atlas.query().unimodal_dataset_from_rows(rows, "gene_expression")
+
+    assert ds.n_rows == 3
+    batch = ds.__getitems__([0, 1, 2])
+    np.testing.assert_array_equal(batch.indices, expected.indices)
+    assert set(batch.layers) == set(expected.layers)
+    for name, values in expected.layers.items():
+        np.testing.assert_array_equal(batch.layers[name], values)
+    np.testing.assert_array_equal(batch.offsets, expected.offsets)
+
+
+def test_multimodal_dataset_split_matches_to_multimodal_dataset(image_first_mixed_atlas):
+    atlas = image_first_mixed_atlas
+    fields = ["image_features", "gene_expression"]
+    expected = atlas.query().to_multimodal_dataset(fields)
+
+    rows = _roundtrip(atlas.query().materialize_multimodal_dataset_rows(fields))
+    ds = atlas.query().multimodal_dataset_from_rows(rows, fields)
+
+    assert ds.n_rows == expected.n_rows == len(rows)
+    idx = list(range(ds.n_rows))
+    got, want = ds.__getitems__(idx), expected.__getitems__(idx)
+    for name in fields:
+        np.testing.assert_array_equal(got.present[name], want.present[name])
+
+
+def test_from_rows_rejects_rows_without_the_pointer_column(image_first_mixed_atlas):
+    atlas = image_first_mixed_atlas
+    rows = _gene_query(atlas).materialize_anndata_rows().drop("gene_expression")
+
+    with pytest.raises(ValueError, match="missing pointer column.*gene_expression"):
+        _gene_query(atlas).anndata_from_rows(rows)
+    with pytest.raises(ValueError, match="missing pointer column.*gene_expression"):
+        atlas.query().multimodal_from_rows(rows)
+    with pytest.raises(ValueError, match="missing pointer column.*_rowid"):
+        atlas.query().unimodal_dataset_from_rows(
+            atlas.query().materialize_multimodal_rows(), "gene_expression"
+        )

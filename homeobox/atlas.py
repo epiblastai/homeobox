@@ -62,7 +62,15 @@ def _store_from_uri(
     uri: str,
     **store_kwargs,
 ) -> obstore.store.ObjectStore:
-    """Construct an obstore ObjectStore from a URI string."""
+    """Construct an obstore ObjectStore from a URI string.
+
+    ``az://container/path`` is rewritten to ``abfs://container/path``:
+    obstore drops the first path segment of ``az://`` URLs (``az://c/a/b``
+    gets prefix ``b``), while ``abfs://`` keeps the whole path. LanceDB
+    parses ``az://`` correctly, so callers keep using it everywhere.
+    """
+    if uri.startswith("az://"):
+        uri = "abfs://" + uri[len("az://") :]
     return obstore.store.from_url(uri, **store_kwargs)
 
 
