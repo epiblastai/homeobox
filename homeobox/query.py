@@ -452,15 +452,41 @@ class AtlasQuery:
         :meth:`select_fields` or :meth:`feature_spaces` to disambiguate
         multi-modal schemas, or :meth:`to_mudata` for multi-modal output.
         """
+        return self.anndata_from_rows(self.materialize_anndata_rows())
+
+    # FIXME: Only to_anndata is split into materialize/reconstruct halves so
+    # far. Generalize the split to every query endpoint (to_mudata,
+    # to_multimodal, to_fragments, to_spatial_batch, to_batches, ...) so a
+    # search server can materialize rows and a client can reconstruct them.
+
+    def materialize_anndata_rows(self) -> pl.DataFrame:
+        """Run the search half of :meth:`to_anndata` and return its obs rows.
+
+        The rows include the pointer columns that :meth:`anndata_from_rows`
+        needs. They are only valid against the atlas version that produced
+        them.
+        """
         pf = self._resolve_single_anndata_field()
         if pf is None:
-            obs_pl = self._materialize_rows()
-            return _build_obs_only_anndata(obs_pl)
+            return self._materialize_rows()
+        return self._materialize_rows(require_present_fields=[pf.field_name])
 
-        obs_pl = self._materialize_rows(require_present_fields=[pf.field_name])
-        if obs_pl.is_empty():
-            return _build_obs_only_anndata(obs_pl)
+    def anndata_from_rows(self, obs_pl: pl.DataFrame) -> ad.AnnData:
+        """Reconstruct an AnnData from rows returned by :meth:`materialize_anndata_rows`.
 
+        This query must select the same pointer field as the query that
+        materialized the rows (same ``select_fields``/``feature_spaces``), and
+        its atlas must be checked out at the same version. Feature filters
+        (``features``, ``layers``) only apply here.
+        """
+        pf = self._resolve_single_anndata_field()
+        if pf is None or obs_pl.is_empty():
+            return _build_obs_only_anndata(obs_pl)
+        if pf.field_name not in obs_pl.columns:
+            raise ValueError(
+                f"obs rows are missing pointer column '{pf.field_name}'; they were "
+                "materialized for a different pointer field."
+            )
         return self._reconstruct_single_space_anndata(obs_pl, pf)
 
     def to_mudata(self) -> "mu.MuData":
