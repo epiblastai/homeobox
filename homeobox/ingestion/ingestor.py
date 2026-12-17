@@ -180,6 +180,7 @@ class Ingestor:
                 f"spaces, but '{feature_space}' is {spec.pointer_type.pointer_type_name}."
             )
 
+        var_df_pl = None
         if spec.has_var_df:
             if var_df is None:
                 raise ValueError(
@@ -189,9 +190,6 @@ class Ingestor:
             registry_table = self.atlas._registry_tables[feature_space]
             _validate_var_columns_against_registry(var_df_pl, registry_table, feature_space)
             _check_var_no_duplicate_uids_pl(var_df_pl)
-            self.atlas.register_dataset(dataset_record, var_df=var_df_pl)
-        else:
-            self.atlas.register_dataset(dataset_record)
 
         zarr_group = dataset_record.zarr_group
         group = self.atlas.create_zarr_group(zarr_group)
@@ -208,6 +206,10 @@ class Ingestor:
             zarr_group_name=zarr_group,
             **_writer_create_kwargs(spec, n_vars, chunk_shape, shard_shape),
         )
+        _validate_written_group(spec, group, zarr_group)
+        # Register only once the group is written and conforms, so a failed
+        # write leaves no dataset or feature-layout rows behind.
+        self.atlas.register_dataset(dataset_record, var_df=var_df_pl)
 
         arrow_schema = self._obs_schema.to_arrow_schema()
         pointer_struct, n_emitted = _pointer_struct_for_obs(
@@ -286,7 +288,6 @@ class Ingestor:
                 f"which a discrete-spatial image has no feature axis to fill."
             )
 
-        self.atlas.register_dataset(dataset_record)
         zarr_group = dataset_record.zarr_group
         group = self.atlas.create_zarr_group(zarr_group)
 
@@ -298,6 +299,8 @@ class Ingestor:
             chunk_shape=chunk_shape,
             shard_shape=shard_shape,
         )
+        _validate_written_group(spec, group, zarr_group)
+        self.atlas.register_dataset(dataset_record)
         pointer_columns = spatial_pointer_columns(
             zarr_group,
             min_corners,
@@ -500,6 +503,16 @@ def _ensure_dictionary_vocabulary(array: pa.Array, obs_schema, column: str) -> p
     return pa.DictionaryArray.from_arrays(
         array.indices, pa.array(vocabulary, type=array.type.value_type)
     )
+
+
+def _validate_written_group(spec: FeatureSpaceSpec, group, zarr_group: str) -> None:
+    """Raise unless a freshly written zarr group conforms to its feature space's spec."""
+    errors = spec.zarr_group_spec.validate_group(group)
+    if errors:
+        raise ValueError(
+            f"zarr group '{zarr_group}' does not conform to the '{spec.feature_space}' "
+            f"spec: {errors}"
+        )
 
 
 def _validate_obs_identity(obs_df: pd.DataFrame) -> None:

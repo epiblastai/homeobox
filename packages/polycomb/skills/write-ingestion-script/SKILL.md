@@ -94,6 +94,8 @@ A `Loader` is a plain callable `(LoaderContext) -> LoaderResult`. Nothing more â
 
 `ingest_collection` validates the result against `get_spec(feature_space)` and fails loud: empty `layer_mapping`, a missing `var_df` where one is required, a `var_df` whose row count â‰  `n_vars`, or a `var_df` missing `uid`.
 
+**Never alter a feature-space spec** (e.g. to change its required or allowed layers): if the data does not conform to the spec, stop and tell the user.
+
 ### The `var_df` contract (read this before debugging registry errors)
 
 For feature spaces with `has_var_df=True` (e.g. `gene_expression`, `image_features`, `protein_abundance`), homeobox validates `var_df` against the feature registry schema with an **exact column match**:

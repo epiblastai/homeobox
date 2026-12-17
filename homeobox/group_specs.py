@@ -15,10 +15,10 @@ IMAGE_TILE_AXIS_ORDER: tuple[AxisName, ...] = ("N", "C", "Y", "X")
 class ArraySpec(BaseModel):
     """Expected properties of a single zarr array."""
 
-    model_config = {"arbitrary_types_allowed": True}
+    model_config = {"arbitrary_types_allowed": True, "frozen": True}
 
     array_name: str
-    allowed_dtypes: list[np.dtype]
+    allowed_dtypes: tuple[np.dtype, ...]
     # EITHER: Pin an exact dimensionality
     ndim: int | None = None
     # OR: Allow a range of dimensionalities
@@ -31,13 +31,13 @@ class ArraySpec(BaseModel):
 
     @field_validator("allowed_dtypes", mode="before")
     @classmethod
-    def _coerce_allowed_dtypes(cls, value: object) -> list[np.dtype]:
-        if not isinstance(value, list):
+    def _coerce_allowed_dtypes(cls, value: object) -> tuple[np.dtype, ...]:
+        if not isinstance(value, (list, tuple)):
             raise TypeError(
-                f"allowed_dtypes must be a list, got {type(value).__name__}. "
+                f"allowed_dtypes must be a list or tuple, got {type(value).__name__}. "
                 f"Pass e.g. [np.uint32] even for a single dtype."
             )
-        return [np.dtype(entry) for entry in value]
+        return tuple(np.dtype(entry) for entry in value)
 
     @model_validator(mode="after")
     def _validate_ndim_constraints(self):
@@ -88,12 +88,14 @@ class LayersSpec(BaseModel):
     TCZYX spatial layers where only channel counts may differ.
     """
 
+    model_config = {"frozen": True}
+
     prefix: str = ""
     match_shape_of: str | None = None
     axis_order: tuple[AxisName, ...] | None = None
     shape_mismatch_axes: tuple[AxisName, ...] = ()
-    required: list[ArraySpec] = []
-    allowed: list[ArraySpec] = []
+    required: tuple[ArraySpec, ...] = ()
+    allowed: tuple[ArraySpec, ...] = ()
 
     @model_validator(mode="after")
     def _validate_axis_shape_policy(self):
@@ -205,7 +207,9 @@ class ZarrGroupSpec(BaseModel):
     ``homeobox.builtins``).
     """
 
-    required_arrays: list[ArraySpec] = []
+    model_config = {"frozen": True}
+
+    required_arrays: tuple[ArraySpec, ...] = ()
     layers: LayersSpec = LayersSpec()
 
     def _check_top_level_arrays(self, group: zarr.Group) -> tuple[list[str], dict[str, tuple]]:
@@ -363,8 +367,9 @@ class FeatureSpaceSpec(BaseModel):
     CSR) used to accelerate feature-filtered queries.
     """
 
-    # Needed so Pydantic accepts the Reconstructor base class.
-    model_config = {"arbitrary_types_allowed": True}
+    # Needed so Pydantic accepts the Reconstructor base class. Frozen, like
+    # every spec model here, so registered specs cannot be edited at runtime.
+    model_config = {"arbitrary_types_allowed": True, "frozen": True}
 
     feature_space: str
     # TODO: Stop using pydantic, so that we can type these properly?

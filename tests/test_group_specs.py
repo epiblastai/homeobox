@@ -190,3 +190,21 @@ def test_layers_lower_rank_spatial_suffixes_do_not_treat_z_as_channel(tmp_path):
     errors = spec.validate_group(group)
 
     assert any("non-variable axes ['Z']" in error for error in errors)
+
+
+def test_registered_specs_cannot_be_mutated():
+    """Specs are frozen with tuple fields, so callers cannot rewrite the rules they validate against."""
+    import homeobox.builtins  # noqa: F401  (registers the builtin specs)
+
+    spec = get_spec("gene_expression")
+    layers = spec.zarr_group_spec.layers
+    with pytest.raises(ValidationError):
+        layers.required = ()
+    with pytest.raises(ValidationError):
+        layers.allowed = ()
+    with pytest.raises(AttributeError):
+        layers.allowed.append(layers.allowed[0])
+    with pytest.raises(ValidationError):
+        layers.allowed[0].allowed_dtypes = ()
+    with pytest.raises(ValidationError):
+        spec.zarr_group_spec = spec.zarr_group_spec

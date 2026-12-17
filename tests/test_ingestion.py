@@ -445,6 +445,43 @@ def test_ingestor_duplicate_field_raises(tmp_path):
         )
 
 
+def test_ingestor_write_array_rejects_group_not_matching_spec(tmp_path, monkeypatch):
+    """A writer that leaves the group short of its spec must fail before obs rows go in."""
+    import homeobox.ingestion.ingestor as ingestor_module
+
+    real_write = ingestor_module.write_feature_space
+    dropped = {}
+
+    def write_then_drop_required_array(reader, spec, group, **kwargs):
+        columns = real_write(reader, spec, group, **kwargs)
+        name = spec.zarr_group_spec.required_arrays[0].array_name
+        del group[name]
+        dropped["name"] = name
+        return columns
+
+    monkeypatch.setattr(ingestor_module, "write_feature_space", write_then_drop_required_array)
+
+    atlas, _, _, gene_uids, _ = _gene_image_atlas(tmp_path)
+    adata = _sparse_adata(4, gene_uids, np.random.default_rng(12))
+    dataset_uid = make_uid()
+    ingestor = Ingestor(atlas, obs_df=_obs_with_identity(4, dataset_uid))
+    with pytest.raises(ValueError, match="does not conform") as excinfo:
+        ingestor.write_array(
+            AnnDataReader(adata),
+            field_name="gene_expression",
+            layer_mapping={"X": "counts"},
+            dataset_record=DatasetSchema(
+                dataset_uid=dataset_uid, zarr_group="ds0/ge", feature_space="gene_expression"
+            ),
+            n_vars=adata.n_vars,
+            var_df=adata.var,
+        )
+    assert f"Missing required array '{dropped['name']}'" in str(excinfo.value)
+    assert atlas.find_datasets("ds0/ge").height == 0
+    with pytest.raises(RuntimeError, match="No arrays were written"):
+        ingestor.write_obs_records()
+
+
 def test_ingestor_mismatched_dataset_uid_raises(tmp_path):
     atlas, _, _, gene_uids, feat_uids = _gene_image_atlas(tmp_path)
     rng = np.random.default_rng(7)
