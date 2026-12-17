@@ -1,7 +1,7 @@
 """AtlasQuery: fluent query builder for reading rows from a RaggedAtlas."""
 
-from collections.abc import Iterable, Iterator
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Literal, TypeVar
 
 if TYPE_CHECKING:
     import mudata as mu
@@ -21,10 +21,19 @@ import numpy as np
 import polars as pl
 
 from homeobox.atlas import RaggedAtlas
+from homeobox.containers import (
+    AnnDataContainer,
+    DataContainer,
+    FragmentsContainer,
+    MultimodalContainer,
+    SpatialBatchContainer,
+)
 from homeobox.group_specs import get_spec
-from homeobox.reconstruction import _build_obs_only_anndata, _pointer_field_names_from_obs
+from homeobox.reconstruction import _pointer_field_names_from_obs
 from homeobox.schema import PointerField
 from homeobox.util import sql_escape
+
+C = TypeVar("C", bound=DataContainer)
 
 
 class AtlasQuery:
@@ -445,33 +454,53 @@ class AtlasQuery:
             result = result.select(keep)
         return result
 
+    # -- Containers ------------------------------------------------------------
+
+    def to_container(self, container: C) -> C:
+        """Execute the query and return a copy of *container* holding its rows.
+
+        The container decides which rows it needs and how to build its output
+        from them; see :mod:`homeobox.containers`. Options left unset on the
+        container are taken from this query. Call ``build(atlas)`` on the
+        result to read the arrays.
+        """
+        resolved = container.resolve(self)
+        rows = self._materialize_rows(require_present_fields=resolved.required_fields)
+        return self._fill(resolved, rows)
+
+    def to_container_batches(self, container: C, batch_size: int = 1024) -> Iterator[C]:
+        """Like :meth:`to_container`, but yield one filled container per batch of rows.
+
+        Each non-empty batch has up to ``batch_size`` rows. When
+        ``balanced_limit`` is active, the full balanced result is materialised
+        first and then chunked in Python.
+        """
+        resolved = container.resolve(self)
+        require_fields = resolved.required_fields
+
+        if self._balanced_limit_n is not None:
+            rows = self._materialize_rows(require_present_fields=require_fields)
+            for offset in range(0, len(rows), batch_size):
+                yield self._fill(resolved, rows.slice(offset, batch_size))
+            return
+
+        q = self._build_scanner(extra_where=self._pointer_presence_filter(require_fields))
+        for batch in q.to_batches(batch_size=batch_size):
+            if batch.num_rows == 0:
+                continue
+            yield self._fill(resolved, self._drop_score(pl.from_arrow(batch)))
+
+    def _fill(self, container: C, rows: pl.DataFrame) -> C:
+        return container.filled(
+            rows,
+            obs_table_name=self._obs_table_name,
+            atlas_version=self._atlas._checked_out_version,
+        )
+
     # -- Terminal endpoints ---------------------------------------------------
     #
-    # Every reconstructing endpoint is split into two public halves:
-    #
-    #   materialize_*_rows(...)  -- runs the search, returns obs rows that
-    #                               still carry their pointer columns
-    #   *_from_rows(obs_pl, ...) -- reads the arrays those rows point at
-    #
-    # ``to_*`` is always the composition of the two. Rows are only valid
-    # against the atlas version that produced them, and the reconstructing
-    # query must select the same pointer fields (``select_fields`` /
-    # ``feature_spaces`` / field-name arguments) as the materializing one.
-    # ``features`` and ``layers`` only affect reconstruction, except that
-    # ``features`` also narrows the default pointer-field selection.
-    #
-    # TODO: Move each split off the query into a small per-output class that
-    # declares the rows it needs and builds from them, leaving the query with
-    # one generic materialize method and ``to_*`` as thin wrappers.
-
-    @staticmethod
-    def _require_pointer_columns(obs_pl: pl.DataFrame, field_names: Iterable[str]) -> None:
-        missing = [name for name in field_names if name not in obs_pl.columns]
-        if missing:
-            raise ValueError(
-                f"obs rows are missing pointer column(s) {missing}; they were "
-                "materialized for a different pointer field selection."
-            )
+    # The in-memory endpoints are conveniences over a container: ``to_x()`` is
+    # ``to_container(XContainer(...)).build(atlas)``.
 
     def _resolve_endpoint_field(self, field_name: str, endpoint: str) -> PointerField:
         """Validate that *field_name* supports ``as_<endpoint>`` and return it."""
@@ -491,36 +520,7 @@ class AtlasQuery:
         :meth:`select_fields` or :meth:`feature_spaces` to disambiguate
         multi-modal schemas, or :meth:`to_mudata` for multi-modal output.
         """
-        return self.anndata_from_rows(self.materialize_anndata_rows())
-
-    def materialize_anndata_rows(self) -> pl.DataFrame:
-        """Run the search half of :meth:`to_anndata` and return its obs rows.
-
-        The rows include the pointer columns that :meth:`anndata_from_rows`
-        needs. They are only valid against the atlas version that produced
-        them.
-        """
-        pf = self._resolve_single_anndata_field()
-        if pf is None:
-            return self._materialize_rows()
-        return self._materialize_rows(require_present_fields=[pf.field_name])
-
-    def anndata_from_rows(self, obs_pl: pl.DataFrame) -> ad.AnnData:
-        """Reconstruct an AnnData from rows returned by :meth:`materialize_anndata_rows`.
-
-        Also accepts one batch from :meth:`materialize_anndata_row_batches`.
-        This query must select the same pointer field as the query that
-        materialized the rows (same ``select_fields``/``feature_spaces``), and
-        its atlas must be checked out at the same version. Feature filters
-        (``features``, ``layers``) only apply here.
-        """
-        return self._anndata_from_rows(obs_pl, self._resolve_single_anndata_field())
-
-    def _anndata_from_rows(self, obs_pl: pl.DataFrame, pf: PointerField | None) -> ad.AnnData:
-        if pf is None or obs_pl.is_empty():
-            return _build_obs_only_anndata(obs_pl)
-        self._require_pointer_columns(obs_pl, [pf.field_name])
-        return self._reconstruct_single_space_anndata(obs_pl, pf)
+        return self.to_container(AnnDataContainer()).build(self._atlas)
 
     def to_mudata(self) -> "mu.MuData":
         """Execute the query and return a MuData with one modality per feature space.
@@ -528,11 +528,7 @@ class AtlasQuery:
         Non-AnnData modalities (fragments, raw arrays) are silently dropped
         with a warning. Use :meth:`to_multimodal` for full heterogeneous access.
         """
-        return self.mudata_from_rows(self.materialize_multimodal_rows())
-
-    def mudata_from_rows(self, obs_pl: pl.DataFrame) -> "mu.MuData":
-        """Reconstruct a MuData from rows returned by :meth:`materialize_multimodal_rows`."""
-        return self.multimodal_from_rows(obs_pl).to_mudata()
+        return self.to_multimodal().to_mudata()
 
     def to_multimodal(self) -> "MultimodalResult":
         """Execute the query and return all active modalities in their native format.
@@ -550,78 +546,7 @@ class AtlasQuery:
             Container with shared ``obs``, per-modality data in ``mod``,
             and boolean presence masks in ``present``.
         """
-        return self.multimodal_from_rows(self.materialize_multimodal_rows())
-
-    def materialize_multimodal_rows(self) -> pl.DataFrame:
-        """Run the search half of :meth:`to_multimodal` / :meth:`to_mudata`.
-
-        Rows are not filtered by pointer presence: a row is kept even when
-        only some (or none) of the active modalities are present for it.
-        """
-        self._validate_feature_filters_for_fields(
-            self._active_pointer_fields(), context="to_multimodal"
-        )
-        return self._materialize_rows()
-
-    def multimodal_from_rows(self, obs_pl: pl.DataFrame) -> "MultimodalResult":
-        """Reconstruct a MultimodalResult from :meth:`materialize_multimodal_rows` rows."""
-        from homeobox.multimodal import MultimodalResult
-        from homeobox.reconstruction import _build_obs_df
-
-        active_pfs = self._active_pointer_fields()
-        self._validate_feature_filters_for_fields(active_pfs, context="to_multimodal")
-
-        obs = _build_obs_df(obs_pl)
-
-        if obs_pl.is_empty():
-            return MultimodalResult(obs=obs)
-        self._require_pointer_columns(obs_pl, active_pfs)
-
-        from homeobox.batch_types import SpatialTileBatch
-
-        mod: dict[str, ad.AnnData | SpatialTileBatch] = {}
-        present: dict[str, np.ndarray] = {}
-
-        for pf in active_pfs.values():
-            spec = get_spec(pf.feature_space)
-            reconstructor = spec.reconstructor
-            endpoints = spec.valid_endpoints()
-
-            # Compute presence mask from pointer column
-            ptr_col = obs_pl[pf.field_name]
-            zg_series = ptr_col.struct.field("zarr_group")
-            mask = zg_series.is_not_null().to_numpy()
-
-            if not mask.any():
-                continue
-
-            # TODO: Might make sense to not just have `endpoint` but `default_endpoint`
-            # instead. That specifies what the natural preferred type is. This isn't perfect
-            # when there are cases where a reconstructor isn't oriented toward 1 specific feature
-            # space (i.e., SpatialReconstructor can be for image tiles or image crops).
-            # Dispatch to the appropriate endpoint:
-            # fragments first (modality-native), then a SpatialTileBatch for
-            # var-less spatial feature spaces, otherwise an AnnData.
-            if "as_fragments" in endpoints:
-                result = reconstructor.as_fragments(
-                    self._atlas,
-                    obs_pl,
-                    pf,
-                )
-            elif "as_spatial_batch" in endpoints and not spec.has_var_df:
-                result = reconstructor.as_spatial_batch(
-                    self._atlas,
-                    obs_pl,
-                    pf,
-                    layer_overrides=self._layer_overrides.get(pf.feature_space),
-                )
-            else:
-                result = self._reconstruct_single_space_anndata(obs_pl, pf)
-
-            mod[pf.field_name] = result
-            present[pf.field_name] = mask
-
-        return MultimodalResult(obs=obs, mod=mod, present=present)
+        return self.to_container(MultimodalContainer()).build(self._atlas)
 
     def to_fragments(self, field_name: str = "chromatin_accessibility") -> "FragmentResult":
         """Reconstruct a single fragment-based pointer field.
@@ -632,26 +557,7 @@ class AtlasQuery:
             Pointer-field attribute name whose feature_space exposes an
             ``as_fragments`` endpoint (e.g. chromatin accessibility).
         """
-        return self.fragments_from_rows(self.materialize_fragments_rows(field_name), field_name)
-
-    def materialize_fragments_rows(
-        self, field_name: str = "chromatin_accessibility"
-    ) -> pl.DataFrame:
-        """Run the search half of :meth:`to_fragments` and return its obs rows."""
-        pf = self._resolve_endpoint_field(field_name, "fragments")
-        return self._materialize_rows(require_present_fields=[pf.field_name])
-
-    def fragments_from_rows(
-        self, obs_pl: pl.DataFrame, field_name: str = "chromatin_accessibility"
-    ) -> "FragmentResult":
-        """Reconstruct fragments from :meth:`materialize_fragments_rows` rows."""
-        pf = self._resolve_endpoint_field(field_name, "fragments")
-        self._require_pointer_columns(obs_pl, [pf.field_name])
-        return get_spec(pf.feature_space).reconstructor.as_fragments(
-            self._atlas,
-            obs_pl,
-            pf,
-        )
+        return self.to_container(FragmentsContainer(field=field_name)).build(self._atlas)
 
     def to_spatial_batch(self, field_name: str) -> "SpatialTileBatch":
         """Reconstruct a single spatial pointer field as a :class:`SpatialTileBatch`.
@@ -667,25 +573,7 @@ class AtlasQuery:
             Pointer-field attribute name whose feature_space exposes an
             ``as_spatial_batch`` endpoint (e.g. image tiles, image crops).
         """
-        return self.spatial_batch_from_rows(
-            self.materialize_spatial_batch_rows(field_name), field_name
-        )
-
-    def materialize_spatial_batch_rows(self, field_name: str) -> pl.DataFrame:
-        """Run the search half of :meth:`to_spatial_batch` and return its obs rows."""
-        pf = self._resolve_endpoint_field(field_name, "spatial_batch")
-        return self._materialize_rows(require_present_fields=[pf.field_name])
-
-    def spatial_batch_from_rows(self, obs_pl: pl.DataFrame, field_name: str) -> "SpatialTileBatch":
-        """Reconstruct a SpatialTileBatch from :meth:`materialize_spatial_batch_rows` rows."""
-        pf = self._resolve_endpoint_field(field_name, "spatial_batch")
-        self._require_pointer_columns(obs_pl, [pf.field_name])
-        return get_spec(pf.feature_space).reconstructor.as_spatial_batch(
-            self._atlas,
-            obs_pl,
-            pf,
-            layer_overrides=self._layer_overrides.get(pf.feature_space),
-        )
+        return self.to_container(SpatialBatchContainer(field=field_name)).build(self._atlas)
 
     def to_batches(self, batch_size: int = 1024) -> Iterator[ad.AnnData]:
         """Stream results as AnnData batches.
@@ -696,30 +584,8 @@ class AtlasQuery:
         When ``balanced_limit`` is active, the full balanced result is
         materialised first and then chunked in Python.
         """
-        pf = self._resolve_single_anndata_field()
-        for chunk in self.materialize_anndata_row_batches(batch_size):
-            yield self._anndata_from_rows(chunk, pf)
-
-    def materialize_anndata_row_batches(self, batch_size: int = 1024) -> Iterator[pl.DataFrame]:
-        """Run the search half of :meth:`to_batches`, yielding obs rows per batch.
-
-        Each non-empty batch has up to ``batch_size`` rows and can be passed
-        to :meth:`anndata_from_rows`.
-        """
-        pf = self._resolve_single_anndata_field()
-        require_fields = [pf.field_name] if pf is not None else []
-
-        if self._balanced_limit_n is not None:
-            obs_pl = self._materialize_rows(require_present_fields=require_fields)
-            for offset in range(0, len(obs_pl), batch_size):
-                yield obs_pl.slice(offset, batch_size)
-            return
-
-        q = self._build_scanner(extra_where=self._pointer_presence_filter(require_fields))
-        for batch in q.to_batches(batch_size=batch_size):
-            if batch.num_rows == 0:
-                continue
-            yield self._drop_score(pl.from_arrow(batch))
+        for container in self.to_container_batches(AnnDataContainer(), batch_size):
+            yield container.build(self._atlas)
 
     def to_unimodal_dataset(
         self,
@@ -786,57 +652,13 @@ class AtlasQuery:
         (``wanted_globals`` is derived from the filter; ``n_features``
         reflects the filtered count).
         """
-        return self.unimodal_dataset_from_rows(
-            self.materialize_unimodal_dataset_rows(field_name),
-            field_name,
-            layer_overrides=layer_overrides,
-            metadata_columns=metadata_columns,
-            mode=mode,
-            batch_size=batch_size,
-            io_batch_size=io_batch_size,
-            prefetch=prefetch,
-            shuffle=shuffle,
-            drop_last=drop_last,
-            seed=seed,
-        )
-
-    def materialize_unimodal_dataset_rows(self, field_name: str) -> pl.DataFrame:
-        """Run the search half of :meth:`to_unimodal_dataset`.
-
-        Returns only pointer columns plus Lance's ``_rowid``. The row IDs are
-        only meaningful against the atlas version that produced them.
-        """
-        self._validate_feature_filter_for_field(field_name, context="to_unimodal_dataset")
-        return self._materialize_rows_for_dataset(require_present_fields=[field_name])
-
-    def unimodal_dataset_from_rows(
-        self,
-        obs_pl: pl.DataFrame,
-        field_name: str,
-        layer_overrides: list[str] | None = None,
-        metadata_columns: list[str] | None = None,
-        *,
-        mode: Literal["map", "iterable"] = "map",
-        batch_size: int | None = None,
-        io_batch_size: int | None = None,
-        prefetch: int = 2,
-        shuffle: bool = False,
-        drop_last: bool = False,
-        seed: int = 0,
-    ) -> "UnimodalHoxDataset | UnimodalHoxIterableDataset":
-        """Build a dataset from :meth:`materialize_unimodal_dataset_rows` rows.
-
-        Takes the same arguments as :meth:`to_unimodal_dataset`. Unlike the
-        other ``*_from_rows`` methods, the resulting dataset still reads the
-        obs table (by ``_rowid``) when ``metadata_columns`` is set, so the
-        atlas here needs the obs table at the materializing version.
-        """
         from homeobox.dataloader import UnimodalHoxDataset, UnimodalHoxIterableDataset
 
         pf = self._validate_feature_filter_for_field(field_name, context="to_unimodal_dataset")
         feature_space = pf.feature_space
         spec = get_spec(feature_space)
-        self._require_pointer_columns(obs_pl, [field_name, "_rowid"])
+
+        obs_pl = self._materialize_rows_for_dataset(require_present_fields=[field_name])
 
         wanted_globals = None
         if feature_space in self._feature_filter and spec.has_var_df:
@@ -902,41 +724,12 @@ class AtlasQuery:
         metadata_columns:
             Obs column names to include as metadata on each batch.
         """
-        return self.multimodal_dataset_from_rows(
-            self.materialize_multimodal_dataset_rows(field_names),
-            field_names,
-            layer_overrides=layer_overrides,
-            metadata_columns=metadata_columns,
-        )
-
-    def materialize_multimodal_dataset_rows(self, field_names: list[str]) -> pl.DataFrame:
-        """Run the search half of :meth:`to_multimodal_dataset`.
-
-        Returns only pointer columns plus Lance's ``_rowid``; rows are not
-        filtered by pointer presence.
-        """
-        resolved_pfs = {fn: self._pointer_fields[fn] for fn in field_names}
-        self._validate_feature_filters_for_fields(resolved_pfs, context="to_multimodal_dataset")
-        return self._materialize_rows_for_dataset()
-
-    def multimodal_dataset_from_rows(
-        self,
-        obs_pl: pl.DataFrame,
-        field_names: list[str],
-        layer_overrides: dict[str, list[str] | None] | None = None,
-        metadata_columns: list[str] | None = None,
-    ) -> "MultimodalHoxDataset":
-        """Build a dataset from :meth:`materialize_multimodal_dataset_rows` rows.
-
-        Takes the same arguments as :meth:`to_multimodal_dataset`. As with
-        :meth:`unimodal_dataset_from_rows`, ``metadata_columns`` are read from
-        the obs table by ``_rowid`` at iteration time.
-        """
         from homeobox.dataloader import MultimodalHoxDataset
 
         resolved_pfs = {fn: self._pointer_fields[fn] for fn in field_names}
         self._validate_feature_filters_for_fields(resolved_pfs, context="to_multimodal_dataset")
-        self._require_pointer_columns(obs_pl, [*field_names, "_rowid"])
+
+        obs_pl = self._materialize_rows_for_dataset()
 
         wanted_globals: dict[str, np.ndarray] | None = None
         for fn, pf in resolved_pfs.items():
@@ -960,38 +753,4 @@ class AtlasQuery:
             metadata_columns=metadata_columns,
             wanted_globals=wanted_globals,
             obs_table_name=self._obs_table_name,
-        )
-
-    # -- Reconstruction internals -------------------------------------------
-
-    def _reconstruct_single_space_anndata(
-        self,
-        obs_pl: pl.DataFrame,
-        pf: PointerField,
-    ) -> ad.AnnData:
-        """Reconstruct an AnnData for a single feature space."""
-        spec = get_spec(pf.feature_space)
-        endpoints = spec.valid_endpoints()
-        if "as_anndata" not in endpoints:
-            raise TypeError(
-                f"Feature space '{pf.feature_space}' does not support as_anndata. "
-                f"Valid endpoints: {endpoints}"
-            )
-
-        wanted_globals = None
-        if pf.feature_space in self._feature_filter:
-            from homeobox.feature_layouts import resolve_feature_uids_to_global_indices
-
-            wanted_globals = resolve_feature_uids_to_global_indices(
-                self._atlas.registry_tables[pf.feature_space],
-                self._feature_filter[pf.feature_space],
-            )
-
-        return spec.reconstructor.as_anndata(
-            self._atlas,
-            obs_pl,
-            pf,
-            layer_overrides=self._layer_overrides.get(pf.feature_space),
-            feature_join=self._feature_join,
-            wanted_globals=wanted_globals,
         )
