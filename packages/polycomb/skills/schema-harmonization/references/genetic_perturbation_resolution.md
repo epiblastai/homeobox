@@ -26,7 +26,7 @@ This reference is designed to guide you through the specific resolution consider
 
 - **Organism as scientific name.** Resolve common organism names to scientific names with `resolve_ontology_terms(values, "NCBITaxon")` rather than hardcoding mappings, and pass the organism through to the gene and guide resolvers.
 - **One perturbation per row.** Each accession-level row must represent exactly one reagent/target. Combinatorial perturbations — combinations packed into one delimited cell, or spread across parallel column families (`guide_A`/`guide_B`) — must be split into one row per reagent **before** resolution, using the reshape ops below.
-- **Controls are not perturbations.** Use the control-detection helpers to identify control rows. If it's non-targeting, intergenic, or another control type their genetic target, if a field in the schema, should be null.
+- **Controls are not perturbations.** Use the control-detection helpers to identify control rows. Both non-targeting guides (no match in the genome) and cutting controls (intergenic or safe-targeting guides that cut a gene-free locus) are **negative controls**: mark them as controls and null their target gene fields. Unlike non-targeting guides, cutting controls do map to the genome, so their location fields (chromosome, start, end, strand) may still be filled from guide resolution.
 - **Look for a background perturbation.** Screens are often run on cells treated with a small molecule or biologic (drug, cytokine, antibody), sometimes in treated and untreated arms. This usually appears only in the publication or dataset metadata, not in cell-level tables, but it is still a perturbation: add it to the appropriate perturbation table (see **molecule_resolution.md** / **protein_resolution.md**) and link it to every affected cell alongside its genetic perturbation. If the schema cannot represent it or it is unclear which cells were treated, ask the user.
 - **Missing ≠ control.** A null or empty target does not imply a negative control.
 - **Don't guess required guide-level fields.** If the schema requires a guide sequence, coordinates, or strand and the data lacks them, stop and ask the user rather than fabricating values unless the user explicitly approves nulls.
@@ -175,7 +175,7 @@ Sequence the work as three transactions — reshape, then align, then resolve:
 |-------|------------|
 | Reshape | `WideToLong` (own transaction) melting `targeting sequence A`/`B` → `guide_sequence` and `sgID_A`/`B` → `reagent_id`. One pair becomes two guide rows; shared columns repeat. |
 | Align + constants | Rename the library's own annotation columns (`gene` → `intended_gene_name`, `ensembl gene id` → `intended_ensembl_gene_id`) — design intent, so keep it rather than overwriting from BLAT. `AddColumn` the constants implied by the screen: `perturbation_type="CRISPRi"`, `library_name=<first author + year>`. |
-| Resolve guides (fan-out) | Resolve the distinct `guide_sequence` once via BLAT and `--fanout` into `target_start`/`target_end`/`target_strand` and `target_context`. Control guides resolve nothing, so their target rows stay null automatically. |
+| Resolve guides (fan-out) | Resolve the distinct `guide_sequence` once via BLAT and `--fanout` into `target_start`/`target_end`/`target_strand` and `target_context`. Non-targeting guides resolve nothing, so their target rows stay null automatically. |
 
 ```bash
 # Phase 3, after the reshape + align transactions are applied
