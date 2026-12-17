@@ -477,6 +477,7 @@ def test_ingestor_write_array_rejects_group_not_matching_spec(tmp_path, monkeypa
             var_df=adata.var,
         )
     assert f"Missing required array '{dropped['name']}'" in str(excinfo.value)
+    assert atlas.find_datasets("ds0/ge").height == 0
     with pytest.raises(RuntimeError, match="No arrays were written"):
         ingestor.write_obs_records()
 
