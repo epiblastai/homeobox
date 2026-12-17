@@ -208,6 +208,7 @@ class Ingestor:
             zarr_group_name=zarr_group,
             **_writer_create_kwargs(spec, n_vars, chunk_shape, shard_shape),
         )
+        _validate_written_group(spec, group, zarr_group)
 
         arrow_schema = self._obs_schema.to_arrow_schema()
         pointer_struct, n_emitted = _pointer_struct_for_obs(
@@ -298,6 +299,7 @@ class Ingestor:
             chunk_shape=chunk_shape,
             shard_shape=shard_shape,
         )
+        _validate_written_group(spec, group, zarr_group)
         pointer_columns = spatial_pointer_columns(
             zarr_group,
             min_corners,
@@ -500,6 +502,16 @@ def _ensure_dictionary_vocabulary(array: pa.Array, obs_schema, column: str) -> p
     return pa.DictionaryArray.from_arrays(
         array.indices, pa.array(vocabulary, type=array.type.value_type)
     )
+
+
+def _validate_written_group(spec: FeatureSpaceSpec, group, zarr_group: str) -> None:
+    """Raise unless a freshly written zarr group conforms to its feature space's spec."""
+    errors = spec.zarr_group_spec.validate_group(group)
+    if errors:
+        raise ValueError(
+            f"zarr group '{zarr_group}' does not conform to the '{spec.feature_space}' "
+            f"spec: {errors}"
+        )
 
 
 def _validate_obs_identity(obs_df: pd.DataFrame) -> None:
