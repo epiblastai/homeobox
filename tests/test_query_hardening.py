@@ -1,7 +1,8 @@
 """Regression tests for AtlasQuery pointer-field hardening."""
 
-import io
+import dataclasses
 import os
+import pickle
 
 import anndata as ad
 import numpy as np
@@ -12,6 +13,7 @@ import scipy.sparse as sp
 
 from homeobox.atlas import RaggedAtlas
 from homeobox.batch_types import SparseBatch
+from homeobox.containers import AnnDataContainer, MultimodalContainer
 from homeobox.feature_layouts import reindex_registry
 from homeobox.ingestion import add_from_anndata
 from homeobox.obs_alignment import align_obs_to_schema
@@ -171,66 +173,98 @@ def test_unimodal_dataset_filters_to_requested_pointer_rows(image_first_mixed_at
     assert batch.n_features == 3
 
 
-# -- materialize / reconstruct split ------------------------------------------
+# -- containers ---------------------------------------------------------------
 #
-# The materializing and reconstructing queries are separate objects, and the
-# rows are round-tripped through Arrow IPC between them.
-
-
-def _roundtrip(obs_pl: pl.DataFrame) -> pl.DataFrame:
-    buf = io.BytesIO()
-    obs_pl.write_ipc(buf)
-    buf.seek(0)
-    return pl.read_ipc(buf)
+# Filled containers are pickled before building, so nothing can leak from the
+# query that produced them.
 
 
 def _gene_query(atlas):
     return atlas.query().features(["gene_1"], feature_space="gene_expression")
 
 
-def test_anndata_split_matches_to_anndata(image_first_mixed_atlas):
+def _pickled(container):
+    return pickle.loads(pickle.dumps(container))
+
+
+def _assert_same_anndata(got, want):
+    assert got.obs_names.to_list() == want.obs_names.to_list()
+    assert got.var_names.to_list() == want.var_names.to_list()
+    np.testing.assert_array_equal(got.X.toarray(), want.X.toarray())
+
+
+def test_anndata_container_matches_to_anndata(image_first_mixed_atlas):
     atlas = image_first_mixed_atlas
     expected = _gene_query(atlas).to_anndata()
 
-    rows = _roundtrip(_gene_query(atlas).materialize_anndata_rows())
-    assert "gene_expression" in rows.columns
-    adata = _gene_query(atlas).anndata_from_rows(rows)
+    container = _gene_query(atlas).to_container(AnnDataContainer())
+    assert container.is_filled
+    assert container.field == "gene_expression"
+    assert container.features == ["gene_1"]
+    assert "gene_expression" in container.rows.columns
 
-    assert adata.obs_names.to_list() == expected.obs_names.to_list()
-    assert adata.var_names.to_list() == expected.var_names.to_list()
-    np.testing.assert_array_equal(adata.X.toarray(), expected.X.toarray())
+    # A filled container no longer needs the query that produced it.
+    _assert_same_anndata(_pickled(container).build(atlas), expected)
 
 
-def test_anndata_row_batches_split_matches_to_batches(image_first_mixed_atlas):
+def test_anndata_container_options_override_the_query(image_first_mixed_atlas):
+    atlas = image_first_mixed_atlas
+    expected = _gene_query(atlas).to_anndata()
+
+    container = atlas.query().to_container(
+        AnnDataContainer(field="gene_expression", features=["gene_1"])
+    )
+    _assert_same_anndata(container.build(atlas), expected)
+
+    with pytest.raises(ValueError, match="Unknown pointer field 'nope'"):
+        atlas.query().to_container(AnnDataContainer(field="nope"))
+
+
+def test_anndata_container_batches_match_to_batches(image_first_mixed_atlas):
     atlas = image_first_mixed_atlas
     expected = list(_gene_query(atlas).to_batches(batch_size=2))
 
-    row_batches = [
-        _roundtrip(rows)
-        for rows in _gene_query(atlas).materialize_anndata_row_batches(batch_size=2)
+    containers = [
+        _pickled(c)
+        for c in _gene_query(atlas).to_container_batches(AnnDataContainer(), batch_size=2)
     ]
-    assert [len(rows) for rows in row_batches] == [2, 1]
-    batches = [_gene_query(atlas).anndata_from_rows(rows) for rows in row_batches]
+    assert [len(c.rows) for c in containers] == [2, 1]
 
-    for got, want in zip(batches, expected, strict=True):
-        assert got.obs_names.to_list() == want.obs_names.to_list()
-        np.testing.assert_array_equal(got.X.toarray(), want.X.toarray())
+    for container, want in zip(containers, expected, strict=True):
+        _assert_same_anndata(container.build(atlas), want)
 
 
-def test_anndata_row_batches_split_with_balanced_limit(image_first_mixed_atlas):
+def test_anndata_container_batches_with_balanced_limit(image_first_mixed_atlas):
     atlas = image_first_mixed_atlas
     q = _gene_query(atlas).balanced_limit(2, "tissue")
-    row_batches = list(q.materialize_anndata_row_batches(batch_size=1))
-    assert [len(rows) for rows in row_batches] == [1, 1]
+    containers = list(q.to_container_batches(AnnDataContainer(), batch_size=1))
+    assert [len(c.rows) for c in containers] == [1, 1]
     assert [b.n_obs for b in q.to_batches(batch_size=1)] == [1, 1]
 
 
-def test_multimodal_split_matches_to_multimodal(image_first_mixed_atlas):
+def test_container_build_checks_its_inputs(image_first_mixed_atlas):
+    atlas = image_first_mixed_atlas
+
+    with pytest.raises(ValueError, match="has no rows"):
+        AnnDataContainer(field="gene_expression").build(atlas)
+
+    container = _gene_query(atlas).to_container(AnnDataContainer())
+    stale = dataclasses.replace(container, atlas_version=container.atlas_version + 1)
+    with pytest.raises(ValueError, match="matched at atlas version"):
+        stale.build(atlas)
+
+    no_pointer = dataclasses.replace(container, rows=container.rows.drop("gene_expression"))
+    with pytest.raises(ValueError, match="missing column.*gene_expression"):
+        no_pointer.build(atlas)
+
+
+def test_multimodal_container_matches_to_multimodal(image_first_mixed_atlas):
     atlas = image_first_mixed_atlas
     expected = atlas.query().to_multimodal()
 
-    rows = _roundtrip(atlas.query().materialize_multimodal_rows())
-    result = atlas.query().multimodal_from_rows(rows)
+    container = atlas.query().to_container(MultimodalContainer())
+    assert container.fields == ["image_features", "gene_expression"]
+    result = _pickled(container).build(atlas)
 
     assert set(result.mod) == set(expected.mod) == {"image_features", "gene_expression"}
     assert result.obs.index.to_list() == expected.obs.index.to_list()
@@ -241,51 +275,21 @@ def test_multimodal_split_matches_to_multimodal(image_first_mixed_atlas):
             got, want = got.toarray(), want.toarray()
         np.testing.assert_array_equal(got, want)
 
-    mdata = atlas.query().mudata_from_rows(rows)
-    assert set(mdata.mod) == set(expected.mod)
+    assert set(result.to_mudata().mod) == set(atlas.query().to_mudata().mod)
 
 
-def test_unimodal_dataset_split_matches_to_unimodal_dataset(image_first_mixed_atlas):
+def test_multimodal_container_options_override_the_query(image_first_mixed_atlas):
     atlas = image_first_mixed_atlas
-    expected = atlas.query().to_unimodal_dataset("gene_expression").__getitems__([0, 1, 2])
+    expected = _gene_query(atlas).to_multimodal()
 
-    rows = _roundtrip(atlas.query().materialize_unimodal_dataset_rows("gene_expression"))
-    assert set(rows.columns) == {"image_features", "gene_expression", "_rowid"}
-    ds = atlas.query().unimodal_dataset_from_rows(rows, "gene_expression")
+    container = atlas.query().to_container(
+        MultimodalContainer(fields=["gene_expression"], features={"gene_expression": ["gene_1"]})
+    )
+    result = container.build(atlas)
 
-    assert ds.n_rows == 3
-    batch = ds.__getitems__([0, 1, 2])
-    np.testing.assert_array_equal(batch.indices, expected.indices)
-    assert set(batch.layers) == set(expected.layers)
-    for name, values in expected.layers.items():
-        np.testing.assert_array_equal(batch.layers[name], values)
-    np.testing.assert_array_equal(batch.offsets, expected.offsets)
+    assert set(result.mod) == set(expected.mod) == {"gene_expression"}
+    _assert_same_anndata(result.mod["gene_expression"], expected.mod["gene_expression"])
 
-
-def test_multimodal_dataset_split_matches_to_multimodal_dataset(image_first_mixed_atlas):
-    atlas = image_first_mixed_atlas
-    fields = ["image_features", "gene_expression"]
-    expected = atlas.query().to_multimodal_dataset(fields)
-
-    rows = _roundtrip(atlas.query().materialize_multimodal_dataset_rows(fields))
-    ds = atlas.query().multimodal_dataset_from_rows(rows, fields)
-
-    assert ds.n_rows == expected.n_rows == len(rows)
-    idx = list(range(ds.n_rows))
-    got, want = ds.__getitems__(idx), expected.__getitems__(idx)
-    for name in fields:
-        np.testing.assert_array_equal(got.present[name], want.present[name])
-
-
-def test_from_rows_rejects_rows_without_the_pointer_column(image_first_mixed_atlas):
-    atlas = image_first_mixed_atlas
-    rows = _gene_query(atlas).materialize_anndata_rows().drop("gene_expression")
-
-    with pytest.raises(ValueError, match="missing pointer column.*gene_expression"):
-        _gene_query(atlas).anndata_from_rows(rows)
-    with pytest.raises(ValueError, match="missing pointer column.*gene_expression"):
-        atlas.query().multimodal_from_rows(rows)
-    with pytest.raises(ValueError, match="missing pointer column.*_rowid"):
-        atlas.query().unimodal_dataset_from_rows(
-            atlas.query().materialize_multimodal_rows(), "gene_expression"
-        )
+    no_pointer = dataclasses.replace(container, rows=container.rows.drop("gene_expression"))
+    with pytest.raises(ValueError, match="missing column.*gene_expression"):
+        no_pointer.build(atlas)

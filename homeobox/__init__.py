@@ -9,6 +9,13 @@ from homeobox.batch_types import (
     SparseSetBatch,
     SpatialTileBatch,
 )
+from homeobox.containers import (
+    AnnDataContainer,
+    DataContainer,
+    FragmentsContainer,
+    MultimodalContainer,
+    SpatialBatchContainer,
+)
 from homeobox.dataloader import (
     MultimodalHoxDataset,
     UnimodalHoxDataset,
@@ -44,6 +51,11 @@ __all__ = [
     "RaggedAtlas",
     "create_or_open_atlas",
     "AtlasQuery",
+    "DataContainer",
+    "AnnDataContainer",
+    "MultimodalContainer",
+    "FragmentsContainer",
+    "SpatialBatchContainer",
     "UnimodalHoxDataset",
     "MultimodalHoxDataset",
     "SparseBatch",
