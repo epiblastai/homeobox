@@ -1,0 +1,1619 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Multimodal biomedical databases built on LanceDB and Zarr">
+      
+      
+      
+        <link rel="canonical" href="https://epiblastai.github.io/homeobox/polycomb/resolvers/">
+      
+      
+        <link rel="prev" href="../collections/">
+      
+      
+        <link rel="next" href="../curation/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Resolvers - homeobox</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#resolvers" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="homeobox" class="md-header__button md-logo" aria-label="homeobox" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            homeobox
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Resolvers
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/epiblastai/homeobox" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    epiblastai/homeobox
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="homeobox" class="md-nav__button md-logo" aria-label="homeobox" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    homeobox
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/epiblastai/homeobox" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    epiblastai/homeobox
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../atlas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building an Atlas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../feature_registries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature Registries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../feature_layouts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature Layouts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../array_storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Array Storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../versioning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Versioning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schemas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../pointer_types/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pointer Types
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../batch_array/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BatchArray
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../querying/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Querying
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ingestion/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ingestion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reconstructors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reconstructors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dataloader/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PyTorch Data Loading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Benchmarks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dataloader_benchmark/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dataloader Benchmark
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Polycomb
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Polycomb
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7_3" id="__nav_7_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../collections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Collections
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resolvers
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resolvers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#contracts-and-backends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contracts and backends
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The pipeline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#local-reference-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local reference tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fallback-apis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fallback APIs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#resolver-entrypoints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resolver entrypoints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#registries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Registries
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../curation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Curation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#contracts-and-backends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contracts and backends
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The pipeline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#local-reference-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local reference tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fallback-apis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fallback APIs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#resolver-entrypoints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Resolver entrypoints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#registries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Registries
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="resolvers">Resolvers</h1>
+<p>Harmonization repeatedly needs to turn messy, free-text values into canonical identifiers: a gene symbol like <code>brca2</code> into an Ensembl ID, a cell-type string into a Cell Ontology term, a compound name into a PubChem CID, a guide sequence into genomic coordinates. The <strong>resolver pipeline</strong> is the shared machinery that does this. Every resolver follows the same staged flow — normalize, look up locally, disambiguate, enrich, fall back to external APIs — so all entity types behave consistently.</p>
+<p>Resolvers never mutate your tables. They return a <code>ResolutionReport</code>; the <a href="../curation/">curation</a> layer is what applies the resulting changes under audit.</p>
+<h2 id="contracts-and-backends">Contracts and backends</h2>
+<p>Each public <code>resolve_*</code> function is a <strong>contract</strong>: it fixes the arguments, validates them (an unknown <code>input_type</code> raises <code>ValueError</code>), and promises a <code>ResolutionReport</code> with one result of the tool's <code>Resolution</code> subtype per input. The work is done by the tool's active <strong>backend</strong>, looked up by tool name when the function is called (<code>polycomb.resolvers.backends</code>). Every caller — <code>RESOLVER_TOOLS</code>, <code>apply_resolution_pass.py</code>, and direct imports — goes through the same backend.</p>
+<p>polycomb registers a <strong>built-in</strong> backend for every tool; those are the pipelines described below. An installed package can replace any of them by exposing an entry point in the <code>polycomb.backends</code> group:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">[project.entry-points.</span><span class="s2">"polycomb.backends"</span><span class="k">]</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">bowtie</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my_package.polycomb_plugin:backends"</span>
+</code></pre></div>
+<p>The entry point is a zero-argument function returning a list of <code>Backend</code>s. A <code>Backend</code> names its <code>tool</code>, supplies a <code>resolve</code> function that receives the tool's own arguments (<code>resolve(values, organism=..., input_type=...)</code>), and declares any backend-specific <code>options</code> callers may pass as extra keyword arguments. <code>Backend.from_pipeline(tool, pipeline)</code> wraps a single <code>ResolverPipeline</code>; a backend that handles only some inputs can hand the rest to <code>get_builtin(tool)</code>.</p>
+<ul>
+<li><strong>Installing activates it.</strong> Plugins load on the first resolver call. Uninstalling restores the built-ins. Two plugins claiming one tool, or a plugin that fails to import, raise an error rather than silently falling back.</li>
+<li><strong>Checked results.</strong> A backend must return one result per input; passing an option the active backend does not declare raises <code>TypeError</code>.</li>
+<li><strong>See what is active</strong> with <code>polycomb backends</code> (<code>--json</code> for machine-readable output): every tool, its source (<code>builtin</code> or the plugin's entry-point name), description, and accepted options.</li>
+<li><strong>Same output, different evidence.</strong> A plugin returns the same result fields, but confidence, <code>source</code> values and which inputs resolve can differ from the built-in. The ontology hierarchy helpers (<code>get_ontology_ancestors</code> and friends) always query OLS, so a backend built on a different ontology release can disagree with them.</li>
+</ul>
+<h2 id="the-pipeline">The pipeline</h2>
+<p><code>ResolverPipeline</code> composes a fixed sequence of stages. Each built-in backend wires up the stages appropriate to its entity (some route inputs to several pipelines, e.g. gene symbols vs. Ensembl IDs) and calls <code>resolve(values, ...)</code>. A request flows through:</p>
+<ol>
+<li><strong>Preprocess</strong> — normalize each input value (case, whitespace, simple cleanup) into a lookup key.</li>
+<li><strong>Deduplicate</strong> — collapse duplicate keys, keeping a map back to the caller's original strings and order.</li>
+<li><strong>Prescan fallbacks</strong> — short-circuit values that should never hit the database (e.g. perturbation controls, hardcoded conventions).</li>
+<li><strong>Local lookup</strong> — a single batched query against local reference tables (e.g. the Ensembl, PubChem or Cellosaurus tables).</li>
+<li><strong>Disambiguate &amp; build</strong> — pick the best candidate among matches and build a typed resolution object; canonical aliases win over non-canonical.</li>
+<li><strong>Enrich</strong> — a batch second pass that fills secondary fields (e.g. attaching a symbol or protein metadata to an ID).</li>
+<li><strong>Fallbacks</strong> — for local misses only, cascade to external APIs in order.</li>
+<li><strong>Re-expand &amp; report</strong> — map unique results back to the caller's input order and aggregate statistics into a <code>ResolutionReport</code>.</li>
+</ol>
+<p>The stages are defined as small protocols — <code>Preprocessor</code>, <code>LocalLookup</code>, <code>Disambiguator</code>, <code>ResultBuilder</code>, <code>Enricher</code>, <code>Fallback</code> — so a new entity type is assembled from these parts rather than written from scratch. The framework lives in <code>polycomb.resolvers</code>.</p>
+<p>A resolution carries the chosen identifier, a <code>confidence</code> (1.0 for an exact local hit, lower for fuzzy or API matches, 0.0 for unresolved), a <code>source</code> recording provenance (<code>lancedb</code>, <code>pubchem</code>, <code>cellosaurus_tables:synonym</code>, …), and <code>alternatives</code> — viable candidates not chosen. A result is <strong>ambiguous</strong> when <code>alternatives</code> is non-empty. Unresolved inputs are returned as stubs (<code>resolved_value=None</code>, <code>confidence=0.0</code>, <code>source="none"</code>) rather than dropped, so every input maps to an output.</p>
+<h2 id="local-reference-tables">Local reference tables</h2>
+<p>Genes, proteins and molecules resolve against their own prebuilt tables, published to Hugging Face (see the table below). Cell lines resolve against the Cellosaurus tables instead (<code>cellosaurus_cell_lines</code> / <code>cellosaurus_synonyms</code>, built monthly and published to the Hugging Face dataset <code>epiblastai/polycomb-cellosaurus</code>; see <code>polycomb.cellosaurus_tables</code>). Ontology terms have no local table: they resolve through OLS. Any of the Ensembl, PubChem and Cellosaurus tables can be read from a local copy or other LanceDB URI instead of Hugging Face: see <code>polycomb references</code> (<code>polycomb.references</code>).</p>
+<p>For organisms other than human and mouse, the gget lanes need Ensembl's species name (<code>danio_rerio</code>). A scientific name is used as given; a common name such as <code>zebrafish</code> is looked up in Ensembl's species list (<code>/info/species</code>, fetched once per process), and where several genomes share a name the reference genome wins.</p>
+<h2 id="fallback-apis">Fallback APIs</h2>
+<p>When a value misses the local tables, the built-in backends cascade to external services in a defined order. Calls are wrapped by <code>polycomb._rate_limit</code> (a per-endpoint token bucket with exponential-backoff retry on HTTP 429/503):</p>
+<table>
+<thead>
+<tr>
+<th>Entity</th>
+<th>Local source</th>
+<th>Fallback order</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Genes, human and mouse</td>
+<td>Ensembl tables (<code>ensembl_gene_aliases</code>, on Hugging Face)</td>
+<td><em>(none — local only)</em></td>
+</tr>
+<tr>
+<td>Genes (symbol), other organisms</td>
+<td><em>(none)</em></td>
+<td>Ensembl via <code>gget.search</code></td>
+</tr>
+<tr>
+<td>Genes (Ensembl ID), other organisms</td>
+<td><em>(none)</em></td>
+<td><code>gget.info</code></td>
+</tr>
+<tr>
+<td>Proteins, human and mouse</td>
+<td>UniProt tables (<code>uniprot_protein_aliases</code>, on Hugging Face)</td>
+<td><em>(none — local only)</em></td>
+</tr>
+<tr>
+<td>Proteins (name), other organisms</td>
+<td><em>(none)</em></td>
+<td><code>gget.search</code> → <code>gget.info</code></td>
+</tr>
+<tr>
+<td>Proteins (accession), other organisms</td>
+<td><em>(none)</em></td>
+<td><em>(none — unresolved)</em></td>
+</tr>
+<tr>
+<td>Molecules (name)</td>
+<td>PubChem tables (<code>pubchem_synonyms</code>, on Hugging Face)</td>
+<td>PubChem → ChEMBL</td>
+</tr>
+<tr>
+<td>Molecules (smiles)</td>
+<td>PubChem tables (<code>pubchem_compounds</code> by InChIKey, needs RDKit)</td>
+<td>RDKit canonicalize → PubChem</td>
+</tr>
+<tr>
+<td>Molecules (cid)</td>
+<td>PubChem tables (<code>pubchem_compounds</code>)</td>
+<td>PubChem</td>
+</tr>
+<tr>
+<td>Guide RNAs</td>
+<td><em>(none)</em></td>
+<td>UCSC BLAT → Ensembl overlap annotation (slow, see below)</td>
+</tr>
+<tr>
+<td>Cell lines</td>
+<td>Cellosaurus tables (<code>cellosaurus_synonyms</code>, on Hugging Face): exact, then ignoring punctuation and spaces</td>
+<td><em>(none — local only)</em></td>
+</tr>
+<tr>
+<td>Ontology terms</td>
+<td><em>(none)</em></td>
+<td>OLS: CURIE lookup, else exact label/synonym search within the ontology</td>
+</tr>
+</tbody>
+</table>
+<p>Default rate limits are set per endpoint (e.g. PubChem 5/s, Ensembl 15/s, UniProt 10/s, mygene 10/s, OLS 10/s, NCBI 3/s, UCSC BLAT 1/s). External libraries used include <code>pubchempy</code>, <code>gget</code> (BLAT), <code>mygene</code>, and REST calls to Ensembl, ChEMBL, and OLS.</p>
+<p><strong>Guide RNAs: use the bowtie plugin for real libraries.</strong> The built-in guide backend aligns every distinct sequence with UCSC BLAT, one request at a time. UCSC rate limits programmatic BLAT severely, and nothing is cached between runs, so a genome-scale library is impractical. The <a href="https://github.com/epiblastai/metadata-servers">metadata-servers</a> repository provides a bowtie mapping server on Modal and a <code>polycomb.backends</code> plugin that replaces the built-in. It maps a whole library in one request, supports older design assemblies (hg19, mm10) and lifts the results to the latest build. Install it into the environment that runs polycomb, then check <code>polycomb backends</code>.</p>
+<h2 id="resolver-entrypoints">Resolver entrypoints</h2>
+<p>Each function takes a <code>list[str]</code> of values and returns a <code>ResolutionReport</code>. All of them also accept backend-specific keyword options; the built-ins accept none unless noted. The notes describe the built-in backends:</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Resolves to</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>resolve_genes(values, organism="human", input_type="auto")</code></td>
+<td>Ensembl gene ID (+ symbol, NCBI ID)</td>
+<td><code>input_type</code> routes symbol vs. Ensembl-ID lanes; <code>auto</code> detects per value.</td>
+</tr>
+<tr>
+<td><code>resolve_proteins(values, organism="human", input_type="auto")</code></td>
+<td>UniProt ID (+ name, gene, sequence)</td>
+<td><code>input_type</code> routes name vs. UniProt-accession lanes; <code>auto</code> detects per value. Outside human and mouse, accessions come back unresolved (gget cannot look them up).</td>
+</tr>
+<tr>
+<td><code>resolve_molecules(values, input_type="name")</code></td>
+<td>PubChem CID (+ SMILES, InChIKey, …)</td>
+<td><code>input_type</code> is <code>name</code>, <code>smiles</code>, or <code>cid</code>.</td>
+</tr>
+<tr>
+<td><code>resolve_guide_sequences(sequences, organism="human")</code></td>
+<td>Genomic coordinates + intended gene</td>
+<td>UCSC BLAT + Ensembl overlap; severely rate limited. Replace with the bowtie plugin from metadata-servers for anything beyond a handful of guides.</td>
+</tr>
+<tr>
+<td><code>resolve_ontology_terms(values, ontology)</code></td>
+<td>Term of <code>ontology</code> (label + CURIE)</td>
+<td><code>ontology</code> is any OLS ontology, by OLS id or CURIE prefix in any case: <code>CL</code>, <code>UBERON</code>, <code>MONDO</code>, <code>NCBITaxon</code>, <code>EFO</code>, <code>HsapDv</code>, <code>HANCESTRO</code>, <code>PATO</code>, …. A CURIE or exact label scores 1.0, an exact synonym 0.9; terms the ontology only imports are skipped. Every result records the ontology release OLS served (<code>ontology_release</code>, <code>ontology_release_iri</code>), fetched once per call.</td>
+</tr>
+<tr>
+<td><code>resolve_cell_lines(values)</code></td>
+<td>Cellosaurus ID (+ species, disease, …)</td>
+<td>Option <code>snapshot</code> pins a build, e.g. <code>cellosaurus-57.0</code>. Flags problematic lines in <code>problematic</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The ontologies OLS serves are listed in <code>polycomb/ols_ontologies.py</code>, committed to the repository; regenerate it with <code>scripts/update_ols_ontologies.py</code> when OLS adds one. <code>get_ols_ontology(name)</code> looks one up and raises <code>ValueError</code> for a name OLS does not serve.</p>
+<h2 id="registries">Registries</h2>
+<p><code>polycomb/registry.py</code> defines the <strong>authorities</strong> that resolution targets and binds each one to the resolver that fills it:</p>
+<ul>
+<li><strong>Ontologies</strong> — any ontology OLS serves. <code>parse_ontology(name)</code> returns the <code>OLSOntology</code> a schema's <code>ontology_name</code> names, and <code>ontology_binding(ontology)</code> binds it to <code>resolve_ontology_terms</code> with <code>ontology=&lt;its OLS id&gt;</code>.</li>
+<li><strong><code>CrossReferenceDbRegistry</code></strong> — external identifier authorities: <code>ENSEMBL</code>, <code>GENCODE</code>, <code>NCBI Gene</code>, <code>UniProt</code>, <code>PubChem</code>, <code>Cellosaurus</code>, <code>ChEMBL</code>, <code>InChI</code>, plus reference-only ones (<code>DOI</code>, <code>PubMed</code>, <code>GenBank</code>, <code>RefSeq</code>, …) that have no resolver.</li>
+</ul>
+<p>These map a schema field's declared authority to the right resolution behavior. A <code>ResolverBinding</code> says which resolver <code>tool</code> to call, which result field holds the identifier, extra resolver kwargs (e.g. <code>input_type="ensembl_id"</code> for <code>ENSEMBL</code>, <code>ontology="cl"</code> for <code>CL</code>), and the resolution <code>mode</code> (<code>single</code> for automatic one-column passes, <code>none</code> for authorities with no resolver); <code>CROSSREF_BINDINGS</code> holds one per cross-reference authority. <code>RESOLVER_TOOLS</code> is the registry of callable resolver functions (the contracts above) keyed by name.</p>
+<p>This binding is what lets harmonization auto-discover resolvable fields from a schema: the <code>apply_resolution_pass.py --from-schema</code> mode reads a table's <code>OntologyAlignedField</code> / <code>CrossReferenceField</code> markers, looks up each field's authority in these bindings, and runs the bound resolver — one pass per resolvable field. See <a href="../curation/">Curation</a> for how the resulting resolutions become audited table mutations.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "search.highlight", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
